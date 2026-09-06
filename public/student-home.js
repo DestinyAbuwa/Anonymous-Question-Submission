@@ -37,7 +37,6 @@ function renderClasses(classes) {
     if (classes.length === 0) {
         grid.innerHTML = `
             <div class="empty-state">
-                <span>🎓</span>
                 <h3>No classes yet</h3>
                 <p>Click "+ Join Class" and enter your instructor's code.</p>
             </div>`;
