@@ -120,6 +120,16 @@ app.post('/api/questions', authenticateToken, profanityFilter, async (req, res) 
 
         // NEW: Tell everyone in this session's room to instantly refresh!
         io.to(session_id).emit('updateFeed');
+
+        // Notify the room of the new question with a short text preview (used for instructor desktop alerts)
+        const text = String(content || '').replace(/\s+/g, ' ').trim();
+        const snippet = text.length > 120 ? text.slice(0, 117) + '...' : text;
+        io.to(session_id).emit('newQuestion', {
+            question_id: questionResult.insertId,
+            session_id,
+            snippet
+        });
+
         res.status(201).json({ message: 'Question successfully submitted!' });
     } catch (error) {
         res.status(500).json({ error: 'Failed to save question.' });

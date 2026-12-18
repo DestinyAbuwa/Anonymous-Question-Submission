@@ -13,6 +13,146 @@ socket.on('updateFeed', () => {
     }
 });
 
+// ==========================================
+// BACKGROUND-TAB ALERTS (desktop notification, title blink, chime)
+// ==========================================
+const BASE_TITLE = document.title;
+const ALERT_TITLE = '(New Question) Live Session - ClassQ&A';
+const CHIME_STORAGE_KEY = 'instructorChimeEnabled';
+let titleBlinkTimer = null;
+let chimeEnabled = localStorage.getItem(CHIME_STORAGE_KEY) === 'true';
+let audioCtx = null;
+
+socket.on('newQuestion', (data) => {
+    if (!activeSessionId || !data || String(data.session_id) !== String(activeSessionId)) return;
+    if (!document.hidden) return; // Instructor is looking at the dashboard already
+
+    showDesktopNotification(data.snippet);
+    startTitleBlink();
+    if (chimeEnabled) playChime();
+});
+
+function showDesktopNotification(snippet) {
+    if (!('Notification' in window) || Notification.permission !== 'granted') return;
+    try {
+        const notification = new Notification('New question in your live session', {
+            body: snippet || 'A student just asked a question.',
+            tag: 'classqa-new-question', // Collapses bursts into a single popup
+            renotify: true
+        });
+        notification.onclick = () => {
+            window.focus();
+            notification.close();
+        };
+    } catch (err) {
+        console.error('Notification failed:', err);
+    }
+}
+
+function startTitleBlink() {
+    if (titleBlinkTimer) return;
+    let showAlert = true;
+    document.title = ALERT_TITLE;
+    titleBlinkTimer = setInterval(() => {
+        showAlert = !showAlert;
+        document.title = showAlert ? ALERT_TITLE : BASE_TITLE;
+    }, 1000);
+}
+
+function stopTitleBlink() {
+    if (titleBlinkTimer) {
+        clearInterval(titleBlinkTimer);
+        titleBlinkTimer = null;
+    }
+    document.title = BASE_TITLE;
+}
+
+document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) stopTitleBlink();
+});
+window.addEventListener('focus', stopTitleBlink);
+
+// Soft two-tone chime generated with Web Audio (no audio file needed)
+function getAudioContext() {
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    if (!Ctx) return null;
+    if (!audioCtx) audioCtx = new Ctx();
+    if (audioCtx.state === 'suspended') audioCtx.resume();
+    return audioCtx;
+}
+
+function playChime() {
+    const ctx = getAudioContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    [880, 1320].forEach((freq, i) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        const start = now + i * 0.15;
+        osc.type = 'sine';
+        osc.frequency.value = freq;
+        gain.gain.setValueAtTime(0.0001, start);
+        gain.gain.exponentialRampToValueAtTime(0.25, start + 0.02);
+        gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.4);
+        osc.connect(gain).connect(ctx.destination);
+        osc.start(start);
+        osc.stop(start + 0.45);
+    });
+}
+
+function renderChimeToggle() {
+    const btn = document.getElementById('chime-toggle');
+    if (!btn) return;
+    const icon = chimeEnabled
+        ? '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>'
+        : '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="22" y1="9" x2="16" y2="15"/><line x1="16" y1="9" x2="22" y2="15"/></svg>';
+    btn.innerHTML = `${icon} Chime: ${chimeEnabled ? 'On' : 'Off'}`;
+    btn.setAttribute('aria-pressed', String(chimeEnabled));
+}
+
+function toggleChime() {
+    chimeEnabled = !chimeEnabled;
+    localStorage.setItem(CHIME_STORAGE_KEY, String(chimeEnabled));
+    renderChimeToggle();
+    if (chimeEnabled) playChime(); // Preview + unlocks audio via this user gesture
+}
+
+function renderNotificationBanner() {
+    const banner = document.getElementById('notify-banner');
+    const text = document.getElementById('notify-banner-text');
+    const btn = document.getElementById('notify-enable-btn');
+    if (!banner) return;
+
+    if (!('Notification' in window)) {
+        banner.style.display = 'none';
+        return;
+    }
+    if (Notification.permission === 'granted') {
+        banner.style.display = 'none';
+    } else if (Notification.permission === 'denied') {
+        banner.style.display = 'flex';
+        text.textContent = 'Desktop notifications are blocked. Allow them in your browser\'s site settings to get popups while presenting.';
+        btn.style.display = 'none';
+    } else {
+        banner.style.display = 'flex';
+        btn.style.display = '';
+    }
+}
+
+async function requestNotificationPermission() {
+    if (!('Notification' in window)) return;
+    try {
+        const result = await Notification.requestPermission();
+        if (result === 'granted') showToast('Desktop notifications enabled!', 'success');
+    } catch (err) {
+        console.error('Notification permission request failed:', err);
+    }
+    renderNotificationBanner();
+}
+
+// Unlock audio on the first interaction so a background chime can play later
+document.addEventListener('click', () => { if (chimeEnabled) getAudioContext(); }, { once: true });
+
 // NEW: Listen for the Cron Job to Auto-Start a session
 socket.on('sessionAutoStarted', (startedClassId) => {
     // If the session that just started belongs to the class we are currently looking at...
@@ -79,6 +219,8 @@ document.addEventListener('DOMContentLoaded', () => {
     recoverActiveSession();
     fetchQuestions();
     loadSchedules(); // Add this!
+    renderChimeToggle();
+    renderNotificationBanner();
 });
 
 // Click-to-Filter Logic
@@ -314,6 +456,7 @@ async function endSession() {
 
     if (response.ok) {
         activeSessionId = null;
+        stopTitleBlink();
         document.getElementById('start-session-panel').style.display = 'flex';
         document.getElementById('active-session-panel').style.display = 'none';
         document.getElementById('session-name-input').value = '';
