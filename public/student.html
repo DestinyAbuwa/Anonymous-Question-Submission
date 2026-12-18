@@ -24,10 +24,10 @@
     <div class="layout-container">
         <header>
             <h1 id="class-title">
-                <div class="skeleton-box" style="height: 40px; width: 280px; border-radius: 6px; margin: 0;"></div>
+                <div class="skeleton-box skeleton-title"></div>
             </h1>
             <div id="session-info" style="margin-top: 10px;">
-                <div class="skeleton-box" style="height: 24px; width: 350px; border-radius: 4px; margin: 0;"></div>
+                <div class="skeleton-box skeleton-subtitle"></div>
             </div>
         </header>
 
@@ -37,7 +37,7 @@
                 <h2>Ask a Question</h2>
                 <p class="subtitle">Submit anonymously to the instructor.</p>
                 <form id="question-form">
-                    <textarea id="question-text" rows="4" placeholder="What's on your mind?..." required></textarea>
+                    <textarea id="question-text" rows="4" placeholder="What's on your mind?..." maxlength="250" required></textarea>
                     <div id="char-count"
                         style="text-align: right; font-size: 0.8rem; color: var(--muted-text); margin-top: -10px; margin-bottom: 15px; font-weight: 600;">
                         0 / 250</div>
@@ -58,8 +58,7 @@
                 <div style="display: flex; justify-content: space-between; align-items: flex-end; margin-bottom: 15px;">
                     <div>
                         <h2 style="margin-bottom: 0;">Live Class Feed</h2>
-                        <div id="live-count-badge"
-                            style="display: none; align-items: center; gap: 5px; background: #e0f2fe; color: #1e40af; padding: 4px 10px; border-radius: 20px; font-size: 0.85em; font-weight: bold; width: fit-content; margin-top: 10px;">
+                        <div id="live-count-badge" class="live-count-badge" style="margin-top: 10px;" hidden>
                             <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24"
                                 fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
                                 stroke-linejoin="round">
@@ -73,16 +72,15 @@
                         <p class="subtitle" style="margin-bottom: 0; margin-top: 5px;">Upvote questions you want
                             answered.</p>
                     </div>
-                    <select id="feed-sort-toggle"
-                        style="width: auto; padding: 8px 12px; margin: 0; border-radius: 8px; cursor: pointer; font-weight: bold;">
+                    <select id="feed-sort-toggle" class="sort-select" aria-label="Sort questions">
                         <option value="upvotes">Top Voted</option>
                         <option value="recent">Most Recent</option>
                     </select>
                 </div>
                 <div id="student-feed-container" class="scrollable-feed">
-                    <div class="skeleton-box" style="height: 120px; margin-bottom: 15px;"></div>
-                    <div class="skeleton-box" style="height: 120px; margin-bottom: 15px; opacity: 0.7;"></div>
-                    <div class="skeleton-box" style="height: 120px; margin-bottom: 15px; opacity: 0.4;"></div>
+                    <div class="skeleton-box skeleton-card"></div>
+                    <div class="skeleton-box skeleton-card"></div>
+                    <div class="skeleton-box skeleton-card"></div>
                 </div>
             </section>
 

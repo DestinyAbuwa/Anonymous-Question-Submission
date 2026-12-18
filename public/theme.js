@@ -46,6 +46,19 @@ function logout() {
 }
 
 // ==========================================
+// GLOBAL SECURITY HELPER
+// ==========================================
+// Escape any user-provided text before placing it inside an HTML template string
+window.escapeHTML = function (value) {
+    return String(value ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+};
+
+// ==========================================
 // GLOBAL UI COMPONENTS (PHASE 5)
 // ==========================================
 
@@ -74,7 +87,9 @@ window.showToast = function (message, type = 'info') {
 
     const toast = document.createElement('div');
     toast.className = `toast ${type}`;
-    toast.innerHTML = `<span style="display: flex; align-items: center;">${icon}</span> <span style="font-weight: 500; font-size: 0.95rem;">${message}</span>`;
+    toast.innerHTML = `<span style="display: flex; align-items: center;">${icon}</span> <span class="toast-message" style="font-weight: 500; font-size: 0.95rem;"></span>`;
+    // Message is set as text so server/user strings can never inject HTML
+    toast.querySelector('.toast-message').textContent = String(message);
 
     container.appendChild(toast);
 
