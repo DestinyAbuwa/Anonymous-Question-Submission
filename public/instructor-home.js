@@ -105,8 +105,8 @@ function renderClasses(classes, activeSessionMap = {}) {
         // Build the card content with a Delete button in the header
         let cardContent = `
             <div class="class-card-header" style="display: flex; justify-content: space-between; align-items: flex-start;">
-                <h3>${c.class_name}</h3>
-                <button onclick="event.stopPropagation(); deleteClass(${c.class_id})" 
+                <h3>${escapeHTML(c.class_name)}</h3>
+                <button onclick="event.stopPropagation(); deleteClass(${Number(c.class_id)})" 
                         style="background: transparent; border: none; color: var(--text-color); opacity: 0.7; cursor: pointer; font-size: 1.2rem; transition: 0.2s;" 
                         onmouseover="this.style.opacity='1'; this.style.color='#e74c3c';" 
                         onmouseout="this.style.opacity='0.7'; this.style.color='var(--text-color)';">
@@ -114,7 +114,7 @@ function renderClasses(classes, activeSessionMap = {}) {
                 </button>
             </div>
             <div class="class-card-body">
-                <div class="join-code-badge">Code: ${c.join_code}</div>
+                <div class="join-code-badge">Code: ${escapeHTML(c.join_code)}</div>
         `;
 
         // Add continue button if there's an active session
@@ -123,10 +123,10 @@ function renderClasses(classes, activeSessionMap = {}) {
                 <div class="active-session-card-banner">
                     <div class="active-session-text">
                         <span class="pulse-dot"></span>
-                        LIVE: ${activeSession.session_name}
+                        LIVE: ${escapeHTML(activeSession.session_name)}
                     </div>
                     <button 
-                        onclick="event.stopPropagation(); window.location.href = 'instructor.html?classId=${c.class_id}'"
+                        onclick="event.stopPropagation(); window.location.href = 'instructor.html?classId=${Number(c.class_id)}'"
                         class="submit-btn" style="padding: 10px; font-size: 0.95em;">
                         Continue Session &rarr;
                     </button>
@@ -153,28 +153,32 @@ async function handleCreateClass() {
     const nameInput = document.getElementById('class-name-input');
     const token = localStorage.getItem('token');
 
-    if (!nameInput.value) {
-        return showToast('Please enter a class name.', 'error'); // No more alerts!
-    }
+    const className = nameInput.value.trim();
+    if (!className) return showToast('Please enter a class name.', 'error');
+    if (className.length > 100) return showToast('Class name must be 100 characters or fewer.', 'error');
 
     startLoader();
+    try {
+        const response = await fetch('/api/create-class', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+            body: JSON.stringify({ class_name: className })
+        });
 
-    const response = await fetch('/api/create-class', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
-        body: JSON.stringify({ class_name: nameInput.value })
-    });
-
-    if (response.ok) {
-        hideCreateModal();
-        nameInput.value = '';
-        loadClasses();
-        showToast('Class created successfully!', 'success'); // Look at that UX!
-    } else {
-        showToast('Error creating class.', 'error');
+        if (response.ok) {
+            hideCreateModal();
+            nameInput.value = '';
+            loadClasses();
+            showToast('Class created successfully!', 'success');
+        } else {
+            const data = await response.json().catch(() => ({}));
+            showToast(data.error || 'Error creating class.', 'error');
+        }
+    } catch (error) {
+        showToast('Cannot reach the server.', 'error');
+    } finally {
+        stopLoader();
     }
-
-    stopLoader();
 }
 
 

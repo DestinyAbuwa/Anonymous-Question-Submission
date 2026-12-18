@@ -16,18 +16,25 @@ async function loadEnrolledClasses() {
     startLoader();
 
     const token = localStorage.getItem('token');
-    const response = await fetch('/api/enrolled-classes', {
-        headers: { 'Authorization': `Bearer ${token}` }
-    });
+    try {
+        const response = await fetch('/api/enrolled-classes', {
+            headers: { 'Authorization': `Bearer ${token}` }
+        });
 
-    if (response.ok) {
-        const classes = await response.json();
-        renderClasses(classes);
-    } else {
-        showToast("Failed to load classes.", "error");
-        grid.innerHTML = '';
+        if (response.ok) {
+            const classes = await response.json();
+            renderClasses(Array.isArray(classes) ? classes : []);
+        } else {
+            showToast("Failed to load classes.", "error");
+            grid.innerHTML = '<div class="empty-state"><h3>Couldn\'t load your classes</h3><p>Refresh the page to try again.</p></div>';
+        }
+    } catch (error) {
+        console.error('Error loading classes:', error);
+        showToast("Cannot reach the server.", "error");
+        grid.innerHTML = '<div class="empty-state"><h3>Couldn\'t load your classes</h3><p>Check your connection and refresh.</p></div>';
+    } finally {
+        stopLoader();
     }
-    stopLoader();
 }
 
 function renderClasses(classes) {
@@ -48,11 +55,11 @@ function renderClasses(classes) {
         card.className = 'class-card';
         card.onclick = () => window.location.href = `student.html?classId=${c.class_id}`;
         card.innerHTML = `
-            <div class="class-card-header"><h3>${c.class_name}</h3></div>
+            <div class="class-card-header"><h3>${escapeHTML(c.class_name)}</h3></div>
             <div class="class-card-body">
                 <!-- Use the new name, fallback to "Instructor" if they didn't set one -->
                 <p style="color: var(--muted-text); font-weight: 500;">
-                    Instructor: ${c.instructor_name || 'Instructor'}
+                    Instructor: ${escapeHTML(c.instructor_name || 'Instructor')}
                 </p>
                 <div class="join-code-badge">Joined</div>
             </div>
@@ -68,23 +75,29 @@ async function handleJoinClass() {
     const codeInput = document.getElementById('join-code-input');
     const token = localStorage.getItem('token');
 
-    if (!codeInput.value) return showToast('Please enter a join code.', 'error');
+    const code = codeInput.value.trim().toUpperCase();
+    if (!code) return showToast('Please enter a join code.', 'error');
 
     startLoader();
-    const response = await fetch('/api/join-class', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
-        body: JSON.stringify({ join_code: codeInput.value.toUpperCase() })
-    });
+    try {
+        const response = await fetch('/api/join-class', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+            body: JSON.stringify({ join_code: code })
+        });
 
-    if (response.ok) {
-        hideJoinModal();
-        codeInput.value = '';
-        loadEnrolledClasses();
-        showToast("Successfully joined class!", "success");
-    } else {
-        const data = await response.json();
-        showToast(data.error || 'Error joining class.', "error");
+        if (response.ok) {
+            hideJoinModal();
+            codeInput.value = '';
+            loadEnrolledClasses();
+            showToast("Successfully joined class!", "success");
+        } else {
+            const data = await response.json().catch(() => ({}));
+            showToast(data.error || 'Error joining class.', "error");
+        }
+    } catch (error) {
+        showToast("Cannot reach the server.", "error");
+    } finally {
+        stopLoader();
     }
-    stopLoader();
 }

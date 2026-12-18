@@ -26,26 +26,58 @@ const io = new Server(server, {
 
 app.set('io', io);
 app.use(cors());
-app.use(express.json());
+app.use(express.json({ limit: '20kb' }));
 app.use(express.static('public'));
+
+// ==========================================
+// VALIDATION HELPERS
+// ==========================================
+const ALLOWED_TAGS = ['Urgent', 'Clarification', 'Exam-Related'];
+const ALLOWED_DAYS = ['M', 'T', 'W', 'Th', 'F'];
+const MAX_QUESTION_LENGTH = 250;
+const MAX_NAME_LENGTH = 100;
+
+// Returns a positive integer, or null if the value isn't one
+function toId(value) {
+    const n = Number(value);
+    return Number.isInteger(n) && n > 0 ? n : null;
+}
+
+// Returns a trimmed string within [1, max] characters, or null
+function cleanText(value, max) {
+    if (typeof value !== 'string') return null;
+    const text = value.trim();
+    return text.length > 0 && text.length <= max ? text : null;
+}
+
+// Accepts "HH:MM" or "HH:MM:SS" (24h); returns "HH:MM" or null
+function cleanTime(value) {
+    const match = typeof value === 'string' && value.match(/^([01]\d|2[0-3]):([0-5]\d)(:[0-5]\d)?$/);
+    return match ? `${match[1]}:${match[2]}` : null;
+}
+
+// Socket.io room names are always strings so numeric and string IDs hit the same room
+const room = (sessionId) => String(sessionId);
 
 
 // NEW: Socket.io Connection Logic with Live Participant Counting
 io.on('connection', (socket) => {
     socket.on('joinSession', (sessionId) => {
-        socket.join(sessionId);
+        const id = toId(sessionId);
+        if (!id) return;
+        socket.join(room(id));
         // Count how many people are in this specific room and broadcast it
-        const count = io.sockets.adapter.rooms.get(sessionId)?.size || 0;
-        io.to(sessionId).emit('participantCount', count);
+        const count = io.sockets.adapter.rooms.get(room(id))?.size || 0;
+        io.to(room(id)).emit('participantCount', count);
     });
 
     // When a user closes the tab or logs out
     socket.on('disconnecting', () => {
-        for (const room of socket.rooms) {
-            if (room !== socket.id) {
+        for (const roomName of socket.rooms) {
+            if (roomName !== socket.id) {
                 // Subtract 1 because they are currently disconnecting
-                const count = (io.sockets.adapter.rooms.get(room)?.size || 1) - 1;
-                io.to(room).emit('participantCount', count);
+                const count = (io.sockets.adapter.rooms.get(roomName)?.size || 1) - 1;
+                io.to(roomName).emit('participantCount', count);
             }
         }
     });
@@ -61,6 +93,27 @@ const textFilter = new Filter();
 
 // You can still add your own custom words to its massive dictionary!
 textFilter.addWords('heck', 'darn', 'shoot');
+
+// Validates and normalizes a question submission before the profanity check runs
+const validateQuestion = (req, res, next) => {
+    const sessionId = toId(req.body.session_id);
+    if (!sessionId) return res.status(400).json({ error: 'No live session selected.' });
+
+    const content = cleanText(req.body.content, MAX_QUESTION_LENGTH);
+    if (!content) {
+        return res.status(400).json({ error: `Questions must be between 1 and ${MAX_QUESTION_LENGTH} characters.` });
+    }
+
+    const rawTags = req.body.tags === undefined ? [] : req.body.tags;
+    if (!Array.isArray(rawTags) || rawTags.some(t => !ALLOWED_TAGS.includes(t))) {
+        return res.status(400).json({ error: 'Invalid tag selection.' });
+    }
+
+    req.body.session_id = sessionId;
+    req.body.content = content;
+    req.body.tags = [...new Set(rawTags)];
+    next();
+};
 
 const profanityFilter = (req, res, next) => {
     const { content } = req.body;
@@ -93,17 +146,37 @@ const authenticateToken = (req, res, next) => {
     });
 };
 
+// Returns the question's session_id if the instructor owns the class it belongs to, otherwise null
+async function getOwnedQuestionSession(questionId, instructorId) {
+    const [rows] = await pool.execute(`
+        SELECT q.session_id
+        FROM Questions q
+        JOIN Sessions s ON q.session_id = s.session_id
+        JOIN Classes c ON s.class_id = c.class_id
+        WHERE q.question_id = ? AND c.instructor_id = ?
+    `, [questionId, instructorId]);
+    return rows.length > 0 ? rows[0].session_id : null;
+}
+
+// Returns true if the instructor owns the class
+async function ownsClass(classId, instructorId) {
+    const [rows] = await pool.execute(
+        'SELECT 1 FROM Classes WHERE class_id = ? AND instructor_id = ?',
+        [classId, instructorId]
+    );
+    return rows.length > 0;
+}
+
 // ==========================================
-// API ROUTE: Submit a New Question (FIXED)
+// API ROUTE: Submit a New Question
 // ==========================================
-// --- 1. NEW QUESTION ROUTE ---
-app.post('/api/questions', authenticateToken, profanityFilter, async (req, res) => {
+app.post('/api/questions', authenticateToken, validateQuestion, profanityFilter, async (req, res) => {
     const user_id = req.user.user_id;
     const { session_id, content, tags } = req.body;
 
     try {
         const [sessionCheck] = await pool.execute('SELECT is_active FROM Sessions WHERE session_id = ?', [session_id]);
-        if (sessionCheck.length === 0 || sessionCheck[0].is_active === 0) {
+        if (sessionCheck.length === 0 || !sessionCheck[0].is_active) {
             return res.status(403).json({ error: 'This Q&A session is closed.' });
         }
 
@@ -112,19 +185,17 @@ app.post('/api/questions', authenticateToken, profanityFilter, async (req, res) 
             [user_id, session_id, content]
         );
 
-        if (tags && tags.length > 0) {
-            for (const tag of tags) {
-                await pool.execute(`INSERT INTO Tags (question_id, tag_name) VALUES (?, ?)`, [questionResult.insertId, tag]);
-            }
+        for (const tag of tags) {
+            await pool.execute(`INSERT INTO Tags (question_id, tag_name) VALUES (?, ?)`, [questionResult.insertId, tag]);
         }
 
-        // NEW: Tell everyone in this session's room to instantly refresh!
-        io.to(session_id).emit('updateFeed');
+        // Tell everyone in this session's room to refresh their feed
+        io.to(room(session_id)).emit('updateFeed');
 
         // Notify the room of the new question with a short text preview (used for instructor desktop alerts)
-        const text = String(content || '').replace(/\s+/g, ' ').trim();
+        const text = content.replace(/\s+/g, ' ');
         const snippet = text.length > 120 ? text.slice(0, 117) + '...' : text;
-        io.to(session_id).emit('newQuestion', {
+        io.to(room(session_id)).emit('newQuestion', {
             question_id: questionResult.insertId,
             session_id,
             snippet
@@ -132,6 +203,7 @@ app.post('/api/questions', authenticateToken, profanityFilter, async (req, res) 
 
         res.status(201).json({ message: 'Question successfully submitted!' });
     } catch (error) {
+        console.error('❌ Error saving question:', error);
         res.status(500).json({ error: 'Failed to save question.' });
     }
 });
@@ -140,8 +212,9 @@ app.post('/api/questions', authenticateToken, profanityFilter, async (req, res) 
 // API ROUTE: Fetch All Questions (UPDATED WITH PIN SORTING)
 // ==========================================
 app.get('/api/questions/:sessionId', async (req, res) => {
-    const { sessionId } = req.params;
-    const sortMode = req.query.sort || 'upvotes';
+    const sessionId = toId(req.params.sessionId);
+    if (!sessionId) return res.status(400).json({ error: 'Invalid session.' });
+    const sortMode = req.query.sort === 'recent' ? 'recent' : 'upvotes';
 
     // Pinned questions ALWAYS float to the absolute top, followed by the selected sort
     let orderClause = 'ORDER BY q.is_pinned DESC, upvotes DESC, q.timestamp DESC';
@@ -164,102 +237,127 @@ app.get('/api/questions/:sessionId', async (req, res) => {
 
         res.status(200).json(questions);
     } catch (error) {
+        console.error('❌ Error fetching questions:', error);
         res.status(500).json({ error: 'Failed to retrieve questions.' });
     }
 });
 
 // ==========================================
-// API ROUTE: Schedule a Future Session (SQL HOOKED UP)
+// API ROUTE: Schedule a Recurring Session
 // ==========================================
 app.post('/api/sessions/schedule', authenticateToken, async (req, res) => {
-    const { class_id, session_name, start_time, end_time, recurring_days } = req.body;
+    const classId = toId(req.body.class_id);
+    const sessionName = cleanText(req.body.session_name, MAX_NAME_LENGTH);
+    const startTime = cleanTime(req.body.start_time);
+    const endTime = cleanTime(req.body.end_time);
+    const days = typeof req.body.recurring_days === 'string'
+        ? req.body.recurring_days.split(',').map(d => d.trim()).filter(Boolean)
+        : [];
+
+    if (!classId) return res.status(400).json({ error: 'Invalid class.' });
+    if (!sessionName) return res.status(400).json({ error: `Session topic must be 1-${MAX_NAME_LENGTH} characters.` });
+    if (!startTime || !endTime) return res.status(400).json({ error: 'Please choose a valid start and end time.' });
+    if (endTime <= startTime) return res.status(400).json({ error: 'End time must be after start time.' });
+    if (days.length === 0 || days.some(d => !ALLOWED_DAYS.includes(d))) {
+        return res.status(400).json({ error: 'Please select at least one valid day.' });
+    }
 
     try {
-        const [authCheck] = await pool.execute(
-            'SELECT * FROM Classes WHERE class_id = ? AND instructor_id = ?',
-            [class_id, req.user.user_id]
-        );
+        if (!(await ownsClass(classId, req.user.user_id))) return res.status(403).json({ error: 'Unauthorized.' });
 
-        if (authCheck.length === 0) return res.status(403).json({ error: 'Unauthorized.' });
+        // Keep days in weekday order so they display consistently
+        const orderedDays = ALLOWED_DAYS.filter(d => days.includes(d)).join(',');
 
-        // SQL INSERTION READY!
         await pool.execute(
             'INSERT INTO Sessions (class_id, session_name, is_active, start_time, end_time, recurring_days) VALUES (?, ?, FALSE, ?, ?, ?)',
-            [class_id, session_name, start_time, end_time, recurring_days]
+            [classId, sessionName, startTime, endTime, orderedDays]
         );
 
         res.status(201).json({ message: 'Session scheduled successfully!' });
     } catch (error) {
+        console.error('❌ Error scheduling session:', error);
         res.status(500).json({ error: 'Failed to schedule session.' });
     }
 });
 
 
+// ==========================================
+// INSTRUCTOR QUESTION ACTIONS (Answer, Live, Pin)
+// Each route verifies the caller owns the class the question belongs to.
+// ==========================================
+function instructorQuestionAction(buildUpdate, successMessage) {
+    return async (req, res) => {
+        const questionId = toId(req.params.questionId);
+        if (!questionId) return res.status(400).json({ error: 'Invalid question.' });
 
-// --- 3. HELPER ROUTE FOR INSTRUCTOR ACTIONS (Answer, Pin, Live) ---
-// Add this helper function above your instructor PATCH routes to prevent repeating code
-async function broadcastUpdate(questionId) {
-    const [qData] = await pool.execute('SELECT session_id FROM Questions WHERE question_id = ?', [questionId]);
-    if (qData.length > 0) io.to(qData[0].session_id).emit('updateFeed');
+        const update = buildUpdate(req);
+        if (update.error) return res.status(400).json({ error: update.error });
+
+        try {
+            const sessionId = await getOwnedQuestionSession(questionId, req.user.user_id);
+            if (!sessionId) return res.status(403).json({ error: 'Unauthorized or question not found.' });
+
+            await pool.execute(update.sql, [...update.params, questionId]);
+            io.to(room(sessionId)).emit('updateFeed');
+            res.status(200).json({ message: successMessage });
+        } catch (error) {
+            console.error('❌ Error updating question:', error);
+            res.status(500).json({ error: 'Failed to update question.' });
+        }
+    };
 }
 
+// Mark Question as Answered
+app.patch('/api/questions/:questionId/answer', authenticateToken, instructorQuestionAction(
+    () => ({ sql: `UPDATE Questions SET status = 'Answered' WHERE question_id = ?`, params: [] }),
+    'Question answered!'
+));
 
-// ==========================================
-// API ROUTE: Mark Question as Answered
-// ==========================================
-app.patch('/api/questions/:questionId/answer', authenticateToken, async (req, res) => {
-    await pool.execute(`UPDATE Questions SET status = 'Answered' WHERE question_id = ?`, [req.params.questionId]);
-    await broadcastUpdate(req.params.questionId); // NEW
-    res.status(200).json({ message: 'Question answered!' });
-});
+// Toggle "Answering Live"
+app.patch('/api/questions/:questionId/live', authenticateToken, instructorQuestionAction(
+    (req) => ['Pending', 'Displayed'].includes(req.body.status)
+        ? { sql: `UPDATE Questions SET status = ? WHERE question_id = ?`, params: [req.body.status] }
+        : { error: 'Status must be Pending or Displayed.' },
+    'Live status updated!'
+));
 
-
-// ==========================================
-// API ROUTE: Toggle "Answering Live"
-// ==========================================
-app.patch('/api/questions/:questionId/live', authenticateToken, async (req, res) => {
-    await pool.execute(`UPDATE Questions SET status = ? WHERE question_id = ?`, [req.body.status, req.params.questionId]);
-    await broadcastUpdate(req.params.questionId); // NEW
-    res.status(200).json({ message: 'Live status updated!' });
-});
-
-// ==========================================
-// API ROUTE: Toggle "Pin"
-// ==========================================
-app.patch('/api/questions/:questionId/pin', authenticateToken, async (req, res) => {
-    await pool.execute(`UPDATE Questions SET is_pinned = NOT is_pinned WHERE question_id = ?`, [req.params.questionId]);
-    await broadcastUpdate(req.params.questionId); // NEW
-    res.status(200).json({ message: 'Pin toggled!' });
-});
+// Toggle "Pin"
+app.patch('/api/questions/:questionId/pin', authenticateToken, instructorQuestionAction(
+    () => ({ sql: `UPDATE Questions SET is_pinned = NOT is_pinned WHERE question_id = ?`, params: [] }),
+    'Pin toggled!'
+));
 
 
 // ==========================================
 // API ROUTE: Toggle Upvote (Add or Remove)
 // ==========================================
 app.post('/api/questions/:questionId/upvote', authenticateToken, async (req, res) => {
-    const { questionId } = req.params;
+    const questionId = toId(req.params.questionId);
     const user_id = req.user.user_id;
+    if (!questionId) return res.status(400).json({ error: 'Invalid question.' });
 
     try {
         // Fetch the session_id so we know which room to broadcast to
         const [qData] = await pool.execute('SELECT session_id FROM Questions WHERE question_id = ?', [questionId]);
+        if (qData.length === 0) return res.status(404).json({ error: 'Question not found.' });
         const sessionId = qData[0].session_id;
 
         const [existingUpvote] = await pool.execute(
-            `SELECT * FROM Interactions WHERE question_id = ? AND user_id = ? AND interaction_type = 'Upvote'`,
+            `SELECT 1 FROM Interactions WHERE question_id = ? AND user_id = ? AND interaction_type = 'Upvote'`,
             [questionId, user_id]
         );
 
         if (existingUpvote.length > 0) {
             await pool.execute(`DELETE FROM Interactions WHERE question_id = ? AND user_id = ? AND interaction_type = 'Upvote'`, [questionId, user_id]);
-            io.to(sessionId).emit('updateFeed'); // NEW: Broadcast
+            io.to(room(sessionId)).emit('updateFeed');
             return res.status(200).json({ message: 'Upvote removed' });
         } else {
             await pool.execute(`INSERT INTO Interactions (question_id, user_id, interaction_type) VALUES (?, ?, 'Upvote')`, [questionId, user_id]);
-            io.to(sessionId).emit('updateFeed'); // NEW: Broadcast
+            io.to(room(sessionId)).emit('updateFeed');
             return res.status(200).json({ message: 'Upvote added' });
         }
     } catch (error) {
+        console.error('❌ Error processing upvote:', error);
         res.status(500).json({ error: 'Failed to process upvote.' });
     }
 });
@@ -270,8 +368,21 @@ app.post('/api/questions/:questionId/upvote', authenticateToken, async (req, res
 // API ROUTE: User Registration (WITH AUTO-LOGIN)
 // ==========================================
 app.post('/api/register', async (req, res) => {
-    const { email, password, role, full_name } = req.body;
-    const finalRole = role || 'Student';
+    const { email, password, role } = req.body;
+    const finalRole = role === undefined ? 'Student' : role;
+    const full_name = typeof req.body.full_name === 'string' && req.body.full_name.trim()
+        ? req.body.full_name.trim().slice(0, MAX_NAME_LENGTH)
+        : null;
+
+    if (typeof email !== 'string' || !/^\S+@\S+\.\S+$/.test(email) || email.length > 255) {
+        return res.status(400).json({ error: 'Please enter a valid email address.' });
+    }
+    if (typeof password !== 'string' || password.length < 6 || password.length > 128) {
+        return res.status(400).json({ error: 'Password must be 6-128 characters.' });
+    }
+    if (!['Student', 'Instructor'].includes(finalRole)) {
+        return res.status(400).json({ error: 'Invalid role.' });
+    }
 
     try {
         const hashedPassword = await bcrypt.hash(password, 10);
@@ -309,6 +420,9 @@ app.post('/api/register', async (req, res) => {
 // ==========================================
 app.post('/api/login', async (req, res) => {
     const { email, password } = req.body;
+    if (typeof email !== 'string' || typeof password !== 'string' || !email || !password) {
+        return res.status(400).json({ error: 'Please enter your email and password.' });
+    }
 
     try {
         // 1. Get the user
@@ -358,7 +472,9 @@ app.post('/api/login', async (req, res) => {
 
 // 1. Instructor creates a class (SECURE)
 app.post('/api/create-class', authenticateToken, async (req, res) => {
-    const { class_name } = req.body; // No longer taking instructor_id from body!
+    const class_name = cleanText(req.body.class_name, MAX_NAME_LENGTH);
+    if (!class_name) return res.status(400).json({ error: `Class name must be 1-${MAX_NAME_LENGTH} characters.` });
+
     const instructor_id = req.user.user_id; // Take it from the secure token
     const join_code = Math.random().toString(36).substring(2, 8).toUpperCase();
 
@@ -376,45 +492,50 @@ app.post('/api/create-class', authenticateToken, async (req, res) => {
 
 
 // ==========================================
-// API ROUTE: Delete a Class (Fixed Transaction)
+// API ROUTE: Delete a Class (and everything that depends on it)
 // ==========================================
 app.delete('/api/classes/:classId', authenticateToken, async (req, res) => {
-    const classId = req.params.classId;
-    const instructorId = req.user.user_id;
+    const classId = toId(req.params.classId);
+    if (!classId) return res.status(400).json({ error: 'Invalid class.' });
 
-    // 1. Get a connection from the pool instead of using pool.execute directly
-    const connection = await pool.getConnection();
-
+    let connection;
     try {
+        connection = await pool.getConnection();
+
         // 1. Verify ownership
-        const [authCheck] = await connection.execute('SELECT * FROM Classes WHERE class_id = ? AND instructor_id = ?', [classId, instructorId]);
-        if (authCheck.length === 0) {
-            connection.release();
-            return res.status(403).json({ error: 'Unauthorized.' });
-        }
+        const [authCheck] = await connection.execute(
+            'SELECT 1 FROM Classes WHERE class_id = ? AND instructor_id = ?',
+            [classId, req.user.user_id]
+        );
+        if (authCheck.length === 0) return res.status(403).json({ error: 'Unauthorized.' });
 
-        // 2. Use the connection object to manage the transaction
+        // 2. Delete children before parents so foreign keys never block the delete
         await connection.beginTransaction();
-
+        const sessionQuestions = 'SELECT q.question_id FROM Questions q JOIN Sessions s ON q.session_id = s.session_id WHERE s.class_id = ?';
+        await connection.execute(`DELETE FROM Interactions WHERE question_id IN (${sessionQuestions})`, [classId]);
+        await connection.execute(`DELETE FROM Tags WHERE question_id IN (${sessionQuestions})`, [classId]);
+        await connection.execute('DELETE FROM Questions WHERE session_id IN (SELECT session_id FROM Sessions WHERE class_id = ?)', [classId]);
         await connection.execute('DELETE FROM Enrollments WHERE class_id = ?', [classId]);
         await connection.execute('DELETE FROM Sessions WHERE class_id = ?', [classId]);
         await connection.execute('DELETE FROM Classes WHERE class_id = ?', [classId]);
-
         await connection.commit();
-        res.status(200).json({ message: 'Class deleted successfully.' });
 
+        res.status(200).json({ message: 'Class deleted successfully.' });
     } catch (error) {
-        await connection.rollback();
+        if (connection) await connection.rollback().catch(() => { });
         console.error('❌ Database error during delete:', error);
         res.status(500).json({ error: 'Database failed to delete the class.' });
     } finally {
-        // 3. Always release the connection back to the pool!
-        connection.release();
+        // Always release the connection back to the pool (exactly once)
+        if (connection) connection.release();
     }
 });
+
 // 2. Student joins a class (SECURE + ENROLLMENT LOGIC)
 app.post('/api/join-class', authenticateToken, async (req, res) => {
-    const { join_code } = req.body;
+    const join_code = typeof req.body.join_code === 'string' ? req.body.join_code.trim().toUpperCase() : '';
+    if (!/^[A-Z0-9]{4,10}$/.test(join_code)) return res.status(400).json({ error: 'Please enter a valid join code.' });
+
     const user_id = req.user.user_id; // Take it from the secure token
 
     try {
@@ -424,7 +545,7 @@ app.post('/api/join-class', authenticateToken, async (req, res) => {
 
         const class_id = classes[0].class_id;
 
-        // NOW: Actually insert into your Enrollments table
+        // Insert into Enrollments (ignored if already enrolled)
         await pool.execute('INSERT IGNORE INTO Enrollments (user_id, class_id) VALUES (?, ?)', [user_id, class_id]);
 
         res.status(200).json({ message: 'Joined class!', class_id });
@@ -474,23 +595,21 @@ app.get('/api/enrolled-classes', authenticateToken, async (req, res) => {
 // API ROUTE: Start a Live Q&A Session
 // ==========================================
 app.post('/api/sessions/start', authenticateToken, async (req, res) => {
-    const { class_id, session_name } = req.body;
+    const classId = toId(req.body.class_id);
+    const sessionName = cleanText(req.body.session_name, MAX_NAME_LENGTH);
+    if (!classId) return res.status(400).json({ error: 'Invalid class.' });
+    if (!sessionName) return res.status(400).json({ error: `Session topic must be 1-${MAX_NAME_LENGTH} characters.` });
 
     try {
         // 1. Verify the user is an instructor for this class (Security Check)
-        const [authCheck] = await pool.execute(
-            'SELECT * FROM Classes WHERE class_id = ? AND instructor_id = ?',
-            [class_id, req.user.user_id]
-        );
-
-        if (authCheck.length === 0) {
+        if (!(await ownsClass(classId, req.user.user_id))) {
             return res.status(403).json({ error: 'Unauthorized to start a session for this class.' });
         }
 
         // 2. Create the new active session
         const [result] = await pool.execute(
             'INSERT INTO Sessions (class_id, session_name, is_active) VALUES (?, ?, TRUE)',
-            [class_id, session_name]
+            [classId, sessionName]
         );
 
         res.status(201).json({
@@ -508,19 +627,17 @@ app.post('/api/sessions/start', authenticateToken, async (req, res) => {
 // API ROUTE: End a Live Q&A Session
 // ==========================================
 app.patch('/api/sessions/:id/end', authenticateToken, async (req, res) => {
-    const sessionId = req.params.id;
-    // FETCH THE IO INSTANCE HERE:
-    const io = req.app.get('io');
+    const sessionId = toId(req.params.id);
+    if (!sessionId) return res.status(400).json({ error: 'Invalid session.' });
 
     try {
         const [result] = await pool.execute(
             'UPDATE Sessions SET is_active = FALSE WHERE session_id = ? AND class_id IN (SELECT class_id FROM Classes WHERE instructor_id = ?)',
-            [sessionId, req.user.user_id] // Ensure this matches the property name in your JWT!
+            [sessionId, req.user.user_id]
         );
 
         if (result.affectedRows > 0) {
-            // Now 'io' is defined and this will work!
-            io.to(sessionId).emit('sessionEnded');
+            io.to(room(sessionId)).emit('sessionEnded');
             res.status(200).json({ message: 'Session ended successfully' });
         } else {
             res.status(403).json({ error: 'Unauthorized or session not found' });
@@ -535,8 +652,11 @@ app.patch('/api/sessions/:id/end', authenticateToken, async (req, res) => {
 // API ROUTE: Get details for a specific class
 // ==========================================
 app.get('/api/classes/:classId', authenticateToken, async (req, res) => {
+    const classId = toId(req.params.classId);
+    if (!classId) return res.status(400).json({ error: 'Invalid class.' });
+
     try {
-        const [rows] = await pool.execute('SELECT * FROM Classes WHERE class_id = ?', [req.params.classId]);
+        const [rows] = await pool.execute('SELECT * FROM Classes WHERE class_id = ?', [classId]);
         if (rows.length === 0) return res.status(404).json({ error: 'Class not found.' });
         res.status(200).json(rows[0]);
     } catch (error) {
@@ -546,42 +666,17 @@ app.get('/api/classes/:classId', authenticateToken, async (req, res) => {
 });
 
 // ==========================================
-// API ROUTE: Schedule a Future Session
-// ==========================================
-app.post('/api/sessions/schedule', authenticateToken, async (req, res) => {
-    const { class_id, session_name, start_time } = req.body;
-
-    try {
-        // Verify ownership
-        const [authCheck] = await pool.execute(
-            'SELECT * FROM Classes WHERE class_id = ? AND instructor_id = ?',
-            [class_id, req.user.user_id]
-        );
-
-        if (authCheck.length === 0) return res.status(403).json({ error: 'Unauthorized.' });
-
-        // Insert as inactive initially, with a future start time
-        await pool.execute(
-            'INSERT INTO Sessions (class_id, session_name, is_active, start_time) VALUES (?, ?, FALSE, ?)',
-            [class_id, session_name, start_time]
-        );
-
-        res.status(201).json({ message: 'Session scheduled successfully!' });
-
-    } catch (error) {
-        console.error('❌ Error scheduling session:', error);
-        res.status(500).json({ error: 'Failed to schedule session.' });
-    }
-});
-
-// ==========================================
 // API ROUTE: Get Active Session for a Class
 // ==========================================
 app.get('/api/classes/:classId/active-session', authenticateToken, async (req, res) => {
+    const classId = toId(req.params.classId);
+    if (!classId) return res.status(400).json({ error: 'Invalid class.' });
+
     try {
+        // Newest active session wins (one-off live sessions have no start_time)
         const [rows] = await pool.execute(
-            'SELECT session_id, session_name FROM Sessions WHERE class_id = ? AND is_active = TRUE ORDER BY start_time DESC LIMIT 1',
-            [req.params.classId]
+            'SELECT session_id, session_name FROM Sessions WHERE class_id = ? AND is_active = TRUE ORDER BY session_id DESC LIMIT 1',
+            [classId]
         );
         if (rows.length === 0) return res.status(200).json({ active: false });
         res.status(200).json({ active: true, session: rows[0] });
@@ -710,7 +805,8 @@ cron.schedule('* * * * *', async () => {
             // This safely forces "14:30:00" to become "14:30"
             let dbTime = session.start_time ? String(session.start_time).substring(0, 5) : null;
 
-            const isToday = session.recurring_days?.includes(currentDay);
+            // Split into exact day codes so "Th" never matches Tuesday's "T"
+            const isToday = String(session.recurring_days || '').split(',').map(d => d.trim()).includes(currentDay);
 
             // X-RAY LOG: See exactly what the server is comparing
             console.log(`🔍 Inspecting "${session.session_name}": Today=${currentDay} (Needs ${session.recurring_days}), Now=${currentTime} (Needs ${dbTime})`);
@@ -735,16 +831,21 @@ cron.schedule('* * * * *', async () => {
 // ==========================================
 app.get('/api/instructor/schedules', authenticateToken, async (req, res) => {
     try {
+        // Only real recurring schedules: one-off "Start Live" sessions have no days/time and are excluded
         const [schedules] = await pool.execute(`
-            SELECT s.*, c.class_name 
+            SELECT s.session_id, s.session_name, s.class_id, s.is_active,
+                   s.start_time, s.end_time, s.recurring_days, c.class_name
             FROM Sessions s
             JOIN Classes c ON s.class_id = c.class_id
-            WHERE c.instructor_id = ? AND s.is_active = FALSE
-            ORDER BY s.start_time ASC
+            WHERE c.instructor_id = ?
+              AND s.start_time IS NOT NULL
+              AND s.recurring_days IS NOT NULL AND s.recurring_days <> ''
+            ORDER BY s.start_time ASC, c.class_name ASC
         `, [req.user.user_id]);
 
         res.status(200).json(schedules);
     } catch (error) {
+        console.error('❌ Error fetching schedules:', error);
         res.status(500).json({ error: 'Failed to fetch schedules.' });
     }
 });
