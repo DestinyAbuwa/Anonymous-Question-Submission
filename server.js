@@ -820,6 +820,35 @@ cron.schedule('* * * * *', async () => {
                 io.emit('sessionAutoStarted', session.class_id);
             }
         }
+
+        // AUTO-END: close active scheduled sessions once today's end_time has passed.
+        // end_time is a nullable TIME column; one-off "Start Live" sessions have NULL times
+        // and must only be ended manually, so they're excluded here.
+        const [activeScheduled] = await pool.execute(
+            'SELECT session_id, session_name, end_time, recurring_days FROM Sessions WHERE is_active = TRUE AND end_time IS NOT NULL'
+        );
+
+        for (const session of activeScheduled) {
+            // mysql2 returns TIME as "HH:MM:SS"; trim to "HH:MM" so it compares with currentTime
+            const endTime = String(session.end_time).substring(0, 5);
+            if (!/^\d{2}:\d{2}$/.test(endTime)) continue;
+
+            const isToday = String(session.recurring_days || '').split(',').map(d => d.trim()).includes(currentDay);
+
+            // ">=" (not "===") so a missed tick or a server restart still closes the session
+            if (isToday && currentTime >= endTime) {
+                // "AND is_active = TRUE" makes this idempotent if an instructor ended it at the same moment
+                const [result] = await pool.execute(
+                    'UPDATE Sessions SET is_active = FALSE WHERE session_id = ? AND is_active = TRUE',
+                    [session.session_id]
+                );
+
+                if (result.affectedRows > 0) {
+                    console.log(`🛑 AUTO-ENDING: ${session.session_name}`);
+                    io.to(room(session.session_id)).emit('sessionEnded', { reason: 'scheduled' });
+                }
+            }
+        }
     } catch (error) {
         console.error('❌ Scheduler Critical Error:', error);
     }

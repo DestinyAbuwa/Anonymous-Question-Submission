@@ -74,6 +74,15 @@ socket.on('sessionAutoStarted', (startedClassId) => {
     }
 });
 
+// Server closed the session (e.g. scheduled end_time passed): lock the dashboard without a refresh.
+// Skipped while this tab is ending it manually, since endSession() handles that path itself.
+let endingManually = false;
+socket.on('sessionEnded', () => {
+    if (!activeSessionId || endingManually) return;
+    resetToEndedState();
+    showToast('Scheduled session ended. Submissions paused.', 'info');
+});
+
 socket.on('participantCount', (count) => {
     const badge = document.getElementById('live-count-badge');
     const countText = document.getElementById('participant-count');
@@ -244,6 +253,7 @@ async function startSession() {
 
 async function endSession() {
     if (!activeSessionId) return;
+    endingManually = true;
     const button = document.getElementById('end-session-btn');
     setBusy(button, true);
     startLoader();
@@ -251,17 +261,23 @@ async function endSession() {
         const result = await api(`/api/sessions/${activeSessionId}/end`, { method: 'PATCH' });
         if (!result.ok) return showToast(errorMessage(result, 'Failed to end session.'), 'error');
 
-        activeSessionId = null;
-        feedHasLoaded = false;
-        stopTitleBlink();
-        showStartSessionUI();
-        renderStartPrompt();
-        loadSchedules(); // An auto-started schedule returns to "upcoming"
+        resetToEndedState();
         showToast('Session closed. Submissions paused.', 'info');
     } finally {
+        endingManually = false;
         setBusy(button, false);
         stopLoader();
     }
+}
+
+// Shared by the End button and the server's sessionEnded event (scheduled auto-end)
+function resetToEndedState() {
+    activeSessionId = null;
+    feedHasLoaded = false;
+    stopTitleBlink();
+    showStartSessionUI();
+    renderStartPrompt();
+    loadSchedules(); // An auto-started schedule returns to "upcoming"
 }
 
 // ==========================================
