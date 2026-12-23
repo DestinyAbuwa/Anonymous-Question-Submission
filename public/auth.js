@@ -127,6 +127,12 @@ async function handlePasswordReset() {
             body: JSON.stringify({ email })
         });
 
+        if (response.status === 429 || response.status === 400) {
+            const data = await response.json().catch(() => null);
+            showToast((data && data.error) || 'Please try again later.', 'error');
+            return stopLoader();
+        }
+
         // Even if the email isn't in the database, we show success to prevent email enumeration hacking
         showToast('If an account exists, a reset link has been sent.', 'success');
         hideResetModal();

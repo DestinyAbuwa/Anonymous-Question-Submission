@@ -5,7 +5,11 @@ let currentTagFilter = null;
 let feedRequestId = 0;      // Ignores stale responses when several refreshes overlap
 let feedHasLoaded = false;  // Skeletons only show before the first successful load
 
-const socket = io();
+// The server rejects socket connections without a valid login token
+const socket = io({ auth: { token: localStorage.getItem("token") } });
+socket.on("connect_error", (err) => {
+    if (err && err.message === "unauthorized") showToast("Your session has expired. Please log in again.", "error");
+});
 
 // ==========================================
 // ICONS

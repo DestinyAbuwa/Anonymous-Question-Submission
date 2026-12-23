@@ -13,21 +13,124 @@ const cron = require('node-cron');
 const http = require('http');
 const { Server } = require('socket.io');
 
+const helmet = require('helmet');
+const { rateLimit, ipKeyGenerator } = require('express-rate-limit');
+
+const IS_PRODUCTION = process.env.NODE_ENV === 'production';
+
+// ==========================================
+// STARTUP CONFIG CHECKS
+// ==========================================
 const JWT_SECRET = process.env.JWT_SECRET;
+if (!JWT_SECRET || JWT_SECRET.length < 32) {
+    const msg = 'JWT_SECRET must be set to a random string of at least 32 characters.';
+    if (IS_PRODUCTION) throw new Error(`FATAL: ${msg}`);
+    console.warn(`⚠️  ${msg} (allowed in development only)`);
+}
+
+// Comma-separated list of allowed cross-origin frontends, e.g. "https://classqa.example.com".
+// Unset = same-origin only, which is all the bundled /public frontend needs.
+const CLIENT_ORIGINS = (process.env.CLIENT_ORIGIN || '')
+    .split(',')
+    .map(o => o.trim().replace(/\/$/, ''))
+    .filter(Boolean);
+const corsOptions = {
+    origin: CLIENT_ORIGINS.length > 0 ? CLIENT_ORIGINS : false,
+    methods: ['GET', 'POST', 'PATCH', 'DELETE'],
+    allowedHeaders: ['Content-Type', 'Authorization']
+};
 
 const app = express();
 // NEW: Wrap Express in an HTTP server
 const server = http.createServer(app);
 // NEW: Initialize Socket.io
-const io = new Server(server, {
-    cors: { origin: "*" } // Allows frontend to connect
-});
+const io = new Server(server, { cors: corsOptions });
 
+// Behind a reverse proxy / PaaS load balancer (Render, Railway, Heroku, Nginx) set TRUST_PROXY=1
+// so req.ip is the real client IP; otherwise every user shares the proxy's IP for rate limiting.
+if (process.env.TRUST_PROXY) {
+    const hops = Number(process.env.TRUST_PROXY);
+    app.set('trust proxy', Number.isInteger(hops) ? hops : process.env.TRUST_PROXY);
+}
 
 app.set('io', io);
-app.use(cors());
+app.use(helmet({
+    contentSecurityPolicy: {
+        directives: {
+            scriptSrc: ["'self'"],
+            // The HTML still uses inline onclick="..." handlers; allow those until they're
+            // moved to addEventListener. Inline <script> blocks remain blocked.
+            scriptSrcAttr: ["'unsafe-inline'"],
+            styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'],
+            fontSrc: ["'self'", 'https://fonts.gstatic.com'],
+            imgSrc: ["'self'", 'data:', 'https://images.unsplash.com'],
+            connectSrc: ["'self'"],
+            // Only force https subresources in production so http://localhost testing keeps working
+            upgradeInsecureRequests: IS_PRODUCTION ? [] : null
+        }
+    }
+}));
+app.use(cors(corsOptions));
 app.use(express.json({ limit: '20kb' }));
 app.use(express.static('public'));
+
+// ==========================================
+// RATE LIMITERS
+// ==========================================
+// JSON bodies so the existing frontend's `data.error` toasts display the message
+const limitMessage = (text) => ({ error: text });
+
+// Broad per-IP cap on all auth endpoints. Kept generous because a whole classroom
+// often shares one campus NAT IP; the per-account limiter below does the brute-force work.
+const authLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    limit: 200,
+    standardHeaders: 'draft-8',
+    legacyHeaders: false,
+    message: limitMessage('Too many requests. Please try again in a few minutes.')
+});
+
+// Failed logins per IP + email: stops password guessing against one account
+const loginLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    limit: 10,
+    skipSuccessfulRequests: true,
+    standardHeaders: 'draft-8',
+    legacyHeaders: false,
+    keyGenerator: (req) => `${ipKeyGenerator(req.ip)}|${String(req.body?.email || '').toLowerCase()}`,
+    message: limitMessage('Too many failed login attempts. Please wait 15 minutes and try again.')
+});
+
+// Reset requests / token guesses per IP
+const passwordResetLimiter = rateLimit({
+    windowMs: 60 * 60 * 1000,
+    limit: 10,
+    standardHeaders: 'draft-8',
+    legacyHeaders: false,
+    message: limitMessage('Too many password reset attempts. Please try again later.')
+});
+
+// Per authenticated user (not IP) so students on shared Wi-Fi don't throttle each other.
+// Must run after authenticateToken.
+const userKey = (req) => `user:${req.user.user_id}`;
+const questionLimiter = rateLimit({
+    windowMs: 60 * 1000,
+    limit: 5,
+    standardHeaders: 'draft-8',
+    legacyHeaders: false,
+    keyGenerator: userKey,
+    message: limitMessage('You are posting too quickly. Please wait a minute before asking again.')
+});
+const upvoteLimiter = rateLimit({
+    windowMs: 60 * 1000,
+    limit: 30,
+    standardHeaders: 'draft-8',
+    legacyHeaders: false,
+    keyGenerator: userKey,
+    message: limitMessage('Too many upvotes. Please slow down.')
+});
+
+app.use(['/api/register', '/api/login', '/api/reset-password', '/api/update-password'], authLimiter);
 
 // ==========================================
 // VALIDATION HELPERS
@@ -36,6 +139,12 @@ const ALLOWED_TAGS = ['Urgent', 'Clarification', 'Exam-Related'];
 const ALLOWED_DAYS = ['M', 'T', 'W', 'Th', 'F'];
 const MAX_QUESTION_LENGTH = 250;
 const MAX_NAME_LENGTH = 100;
+
+// Compared against when a login email doesn't exist, so response time doesn't reveal it
+const DUMMY_PASSWORD_HASH = bcrypt.hashSync(crypto.randomBytes(16).toString('hex'), 10);
+
+// Reset tokens are stored hashed so a database leak can't be used to take over accounts
+const hashResetToken = (token) => crypto.createHash('sha256').update(token).digest('hex');
 
 // Returns a positive integer, or null if the value isn't one
 function toId(value) {
@@ -60,11 +169,31 @@ function cleanTime(value) {
 const room = (sessionId) => String(sessionId);
 
 
+// Socket.io auth: every connection must present a valid JWT in the handshake
+// (client: io({ auth: { token } })). Rejected connections get a connect_error "unauthorized".
+io.use((socket, next) => {
+    const token = socket.handshake.auth && socket.handshake.auth.token;
+    if (typeof token !== 'string' || !token) return next(new Error('unauthorized'));
+    jwt.verify(token, JWT_SECRET, { algorithms: ['HS256'] }, (err, user) => {
+        if (err || !user || !toId(user.user_id)) return next(new Error('unauthorized'));
+        socket.user = user;
+        next();
+    });
+});
+
 // NEW: Socket.io Connection Logic with Live Participant Counting
 io.on('connection', (socket) => {
-    socket.on('joinSession', (sessionId) => {
+    socket.on('joinSession', async (sessionId) => {
         const id = toId(sessionId);
         if (!id) return;
+        try {
+            // Only the class's instructor or enrolled students may listen to a session
+            if (!(await canAccessSession(id, socket.user.user_id))) return;
+        } catch (error) {
+            console.error('❌ Error checking session access for socket:', error);
+            return;
+        }
+        if (!socket.connected) return; // Disconnected while we were checking
         socket.join(room(id));
         // Count how many people are in this specific room and broadcast it
         const count = io.sockets.adapter.rooms.get(room(id))?.size || 0;
@@ -137,8 +266,8 @@ const authenticateToken = (req, res, next) => {
     if (!token) return res.status(401).json({ error: 'Access denied. Please log in.' });
 
     // 2. Verify the badge is real and hasn't expired
-    jwt.verify(token, JWT_SECRET, (err, user) => {
-        if (err) return res.status(403).json({ error: 'Invalid or expired token.' });
+    jwt.verify(token, JWT_SECRET, { algorithms: ['HS256'] }, (err, user) => {
+        if (err || !user || !toId(user.user_id)) return res.status(403).json({ error: 'Invalid or expired token.' });
 
         // 3. Attach the user's data (like their user_id) to the request!
         req.user = user;
@@ -158,6 +287,29 @@ async function getOwnedQuestionSession(questionId, instructorId) {
     return rows.length > 0 ? rows[0].session_id : null;
 }
 
+// True if the user is the class's instructor or an enrolled student
+async function canAccessClass(classId, userId) {
+    const [rows] = await pool.execute(`
+        SELECT 1
+        FROM Classes c
+        LEFT JOIN Enrollments e ON e.class_id = c.class_id AND e.user_id = ?
+        WHERE c.class_id = ? AND (c.instructor_id = ? OR e.user_id IS NOT NULL)
+    `, [userId, classId, userId]);
+    return rows.length > 0;
+}
+
+// True if the user is the instructor of, or enrolled in, the class this session belongs to
+async function canAccessSession(sessionId, userId) {
+    const [rows] = await pool.execute(`
+        SELECT 1
+        FROM Sessions s
+        JOIN Classes c ON s.class_id = c.class_id
+        LEFT JOIN Enrollments e ON e.class_id = c.class_id AND e.user_id = ?
+        WHERE s.session_id = ? AND (c.instructor_id = ? OR e.user_id IS NOT NULL)
+    `, [userId, sessionId, userId]);
+    return rows.length > 0;
+}
+
 // Returns true if the instructor owns the class
 async function ownsClass(classId, instructorId) {
     const [rows] = await pool.execute(
@@ -170,11 +322,15 @@ async function ownsClass(classId, instructorId) {
 // ==========================================
 // API ROUTE: Submit a New Question
 // ==========================================
-app.post('/api/questions', authenticateToken, validateQuestion, profanityFilter, async (req, res) => {
+app.post('/api/questions', authenticateToken, questionLimiter, validateQuestion, profanityFilter, async (req, res) => {
     const user_id = req.user.user_id;
     const { session_id, content, tags } = req.body;
 
     try {
+        if (!(await canAccessSession(session_id, user_id))) {
+            return res.status(403).json({ error: 'You are not enrolled in this class.' });
+        }
+
         const [sessionCheck] = await pool.execute('SELECT is_active FROM Sessions WHERE session_id = ?', [session_id]);
         if (sessionCheck.length === 0 || !sessionCheck[0].is_active) {
             return res.status(403).json({ error: 'This Q&A session is closed.' });
@@ -211,7 +367,7 @@ app.post('/api/questions', authenticateToken, validateQuestion, profanityFilter,
 // ==========================================
 // API ROUTE: Fetch All Questions (UPDATED WITH PIN SORTING)
 // ==========================================
-app.get('/api/questions/:sessionId', async (req, res) => {
+app.get('/api/questions/:sessionId', authenticateToken, async (req, res) => {
     const sessionId = toId(req.params.sessionId);
     if (!sessionId) return res.status(400).json({ error: 'Invalid session.' });
     const sortMode = req.query.sort === 'recent' ? 'recent' : 'upvotes';
@@ -223,6 +379,10 @@ app.get('/api/questions/:sessionId', async (req, res) => {
     }
 
     try {
+        if (!(await canAccessSession(sessionId, req.user.user_id))) {
+            return res.status(403).json({ error: 'You do not have access to this session.' });
+        }
+
         const [questions] = await pool.execute(`
             SELECT 
                 q.question_id, q.content, q.timestamp, q.status, q.is_pinned,
@@ -331,7 +491,7 @@ app.patch('/api/questions/:questionId/pin', authenticateToken, instructorQuestio
 // ==========================================
 // API ROUTE: Toggle Upvote (Add or Remove)
 // ==========================================
-app.post('/api/questions/:questionId/upvote', authenticateToken, async (req, res) => {
+app.post('/api/questions/:questionId/upvote', authenticateToken, upvoteLimiter, async (req, res) => {
     const questionId = toId(req.params.questionId);
     const user_id = req.user.user_id;
     if (!questionId) return res.status(400).json({ error: 'Invalid question.' });
@@ -341,6 +501,10 @@ app.post('/api/questions/:questionId/upvote', authenticateToken, async (req, res
         const [qData] = await pool.execute('SELECT session_id FROM Questions WHERE question_id = ?', [questionId]);
         if (qData.length === 0) return res.status(404).json({ error: 'Question not found.' });
         const sessionId = qData[0].session_id;
+
+        if (!(await canAccessSession(sessionId, user_id))) {
+            return res.status(403).json({ error: 'You are not enrolled in this class.' });
+        }
 
         const [existingUpvote] = await pool.execute(
             `SELECT 1 FROM Interactions WHERE question_id = ? AND user_id = ? AND interaction_type = 'Upvote'`,
@@ -418,29 +582,23 @@ app.post('/api/register', async (req, res) => {
 // ==========================================
 // API ROUTE: User Login
 // ==========================================
-app.post('/api/login', async (req, res) => {
+app.post('/api/login', loginLimiter, async (req, res) => {
     const { email, password } = req.body;
-    if (typeof email !== 'string' || typeof password !== 'string' || !email || !password) {
+    if (typeof email !== 'string' || typeof password !== 'string' || !email || !password
+        || email.length > 255 || password.length > 128) {
         return res.status(400).json({ error: 'Please enter your email and password.' });
     }
 
     try {
         // 1. Get the user
         const [rows] = await pool.execute('SELECT * FROM Users WHERE email = ?', [email]);
-
-        if (rows.length === 0) {
-            return res.status(401).json({ error: 'User not found.' });
-        }
-
         const user = rows[0];
 
-        // 2. Debug: Check if role actually exists in the DB response
-        //console.log("Database user object:", user);
-
-        // 3. Verify Password
-        const match = await bcrypt.compare(password, user.password_hash);
-        if (!match) {
-            return res.status(401).json({ error: 'Invalid password.' });
+        // 2. Verify Password. Same message and similar timing whether or not the
+        //    email exists, so attackers can't use login to discover registered emails.
+        const match = await bcrypt.compare(password, user ? user.password_hash : DUMMY_PASSWORD_HASH);
+        if (!user || !match) {
+            return res.status(401).json({ error: 'Invalid email or password.' });
         }
 
         // 4. Generate Token (Ensure JWT_SECRET is loaded from .env)
@@ -451,7 +609,7 @@ app.post('/api/login', async (req, res) => {
                 email: user.email,
                 name: user.full_name // NEW: Pack the name into the badge!
             },
-            process.env.JWT_SECRET, // Make sure this isn't undefined!
+            JWT_SECRET,
             { expiresIn: '24h' }
         );
 
@@ -656,6 +814,8 @@ app.get('/api/classes/:classId', authenticateToken, async (req, res) => {
     if (!classId) return res.status(400).json({ error: 'Invalid class.' });
 
     try {
+        // 404 for both "missing" and "not a member" so class IDs (and join codes) can't be probed
+        if (!(await canAccessClass(classId, req.user.user_id))) return res.status(404).json({ error: 'Class not found.' });
         const [rows] = await pool.execute('SELECT * FROM Classes WHERE class_id = ?', [classId]);
         if (rows.length === 0) return res.status(404).json({ error: 'Class not found.' });
         res.status(200).json(rows[0]);
@@ -673,6 +833,10 @@ app.get('/api/classes/:classId/active-session', authenticateToken, async (req, r
     if (!classId) return res.status(400).json({ error: 'Invalid class.' });
 
     try {
+        if (!(await canAccessClass(classId, req.user.user_id))) {
+            return res.status(403).json({ error: 'You do not have access to this class.' });
+        }
+
         // Newest active session wins (one-off live sessions have no start_time)
         const [rows] = await pool.execute(
             'SELECT session_id, session_name FROM Sessions WHERE class_id = ? AND is_active = TRUE ORDER BY session_id DESC LIMIT 1',
@@ -712,8 +876,11 @@ app.get('/api/instructor/active-sessions', authenticateToken, async (req, res) =
 // ==========================================
 // API ROUTE: Request Password Reset
 // ==========================================
-app.post('/api/reset-password', async (req, res) => {
+app.post('/api/reset-password', passwordResetLimiter, async (req, res) => {
     const { email } = req.body;
+    if (typeof email !== 'string' || !/^\S+@\S+\.\S+$/.test(email) || email.length > 255) {
+        return res.status(400).json({ error: 'Please enter a valid email address.' });
+    }
 
     try {
         // 1. Generate a secure, random 64-character token
@@ -725,11 +892,14 @@ app.post('/api/reset-password', async (req, res) => {
         // 3. Save it to the database
         const [result] = await pool.execute(
             'UPDATE Users SET reset_token = ?, reset_expires = ? WHERE email = ?',
-            [resetToken, expireDate, email]
+            [hashResetToken(resetToken), expireDate, email]
         );
 
-        if (result.affectedRows > 0) {
-            // SIMULATED EMAIL - In production, use NodeMailer/Resend here
+        // SIMULATED EMAIL - In production, use NodeMailer/Resend here.
+        // Never print live reset tokens to production logs.
+        if (result.affectedRows > 0 && IS_PRODUCTION) {
+            console.warn('⚠️  Password reset requested but no email service is configured.');
+        } else if (result.affectedRows > 0) {
             console.log('\n=============================================');
             console.log('🚨 SIMULATED PASSWORD RESET EMAIL 🚨');
             console.log(`To: ${email}`);
@@ -750,14 +920,20 @@ app.post('/api/reset-password', async (req, res) => {
 // ==========================================
 // API ROUTE: Execute Password Reset
 // ==========================================
-app.post('/api/update-password', async (req, res) => {
+app.post('/api/update-password', passwordResetLimiter, async (req, res) => {
     const { token, newPassword } = req.body;
+    if (typeof token !== 'string' || !/^[a-f0-9]{64}$/.test(token)) {
+        return res.status(400).json({ error: 'Invalid or expired reset token.' });
+    }
+    if (typeof newPassword !== 'string' || newPassword.length < 6 || newPassword.length > 128) {
+        return res.status(400).json({ error: 'Password must be 6-128 characters.' });
+    }
 
     try {
         // 1. Find the user with this token, ensuring it hasn't expired
         const [users] = await pool.execute(
             'SELECT user_id FROM Users WHERE reset_token = ? AND reset_expires > NOW()',
-            [token]
+            [hashResetToken(token)]
         );
 
         if (users.length === 0) {
@@ -879,6 +1055,30 @@ app.get('/api/instructor/schedules', authenticateToken, async (req, res) => {
     }
 });
 
+
+// ==========================================
+// FALLBACK HANDLERS (must be registered after all routes)
+// ==========================================
+// Unknown API routes get JSON instead of an HTML page
+app.use('/api', (req, res) => {
+    res.status(404).json({ error: 'Not found.' });
+});
+
+// Catch-all error handler: log details server-side, never send stack traces or internals to the client.
+// Covers malformed JSON bodies, oversized payloads, and anything a route throws without catching.
+// eslint-disable-next-line no-unused-vars
+app.use((err, req, res, next) => {
+    const status = Number.isInteger(err.status) && err.status >= 400 && err.status < 600 ? err.status : 500;
+    if (status >= 500) console.error('❌ Unhandled error:', err);
+
+    let message = 'Something went wrong. Please try again.';
+    if (err.type === 'entity.parse.failed') message = 'Invalid JSON in request body.';
+    else if (err.type === 'entity.too.large') message = 'Request is too large.';
+    else if (status < 500) message = 'Bad request.';
+
+    if (res.headersSent) return next(err);
+    res.status(status).json({ error: message });
+});
 
 // Start the server and listen on the port defined in our .env file (4000)
 const PORT = process.env.PORT; //|| 4000;

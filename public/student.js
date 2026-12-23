@@ -3,7 +3,11 @@ let feedRequestId = 0; // Ignores stale responses when several refreshes overlap
 const MAX_QUESTION_LENGTH = 250;
 const urlParams = new URLSearchParams(window.location.search);
 const classId = urlParams.get("classId");
-const socket = io();
+// The server rejects socket connections without a valid login token
+const socket = io({ auth: { token: localStorage.getItem("token") } });
+socket.on("connect_error", (err) => {
+    if (err && err.message === "unauthorized") showToast("Your session has expired. Please log in again.", "error");
+});
 
 const ICONS = {
     user: '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>',
