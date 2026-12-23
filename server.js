@@ -428,7 +428,7 @@ app.get('/api/sessions/:sessionId/export', authenticateToken, async (req, res) =
         if (sessions.length === 0) return res.status(404).json({ error: 'Session not found.' });
 
         // Every question in the session (all statuses), oldest first. No user_id: questions are anonymous.
-        // Timestamps are formatted in SQL so they come out exactly as stored, with no timezone shift.
+        // Timestamps are stored in UTC (see config/db.js) and formatted in SQL, so the CSV shows UTC.
         const [questions] = await pool.execute(`
             SELECT
                 q.question_id,
@@ -448,7 +448,7 @@ app.get('/api/sessions/:sessionId/export', authenticateToken, async (req, res) =
         // Nothing to export: 204 lets the client show a friendly toast instead of downloading an empty file
         if (questions.length === 0) return res.status(204).end();
 
-        const header = ['Question ID', 'Submitted At', 'Question', 'Tags', 'Upvotes', 'Status', 'Answered', 'Pinned'];
+        const header = ['Question ID', 'Submitted At (UTC)', 'Question', 'Tags', 'Upvotes', 'Status', 'Answered', 'Pinned'];
         const rows = questions.map(q => [
             q.question_id,
             q.submitted_at,
@@ -964,13 +964,11 @@ app.post('/api/reset-password', passwordResetLimiter, async (req, res) => {
         // 1. Generate a secure, random 64-character token
         const resetToken = crypto.randomBytes(32).toString('hex');
 
-        // 2. Set expiration for 1 hour from now
-        const expireDate = new Date(Date.now() + 3600000);
-
-        // 3. Save it to the database
+        // 2. Save it with a 1-hour expiry computed on the database clock, the same clock
+        //    /api/update-password compares against with NOW()
         const [result] = await pool.execute(
-            'UPDATE Users SET reset_token = ?, reset_expires = ? WHERE email = ?',
-            [hashResetToken(resetToken), expireDate, email]
+            'UPDATE Users SET reset_token = ?, reset_expires = DATE_ADD(NOW(), INTERVAL 1 HOUR) WHERE email = ?',
+            [hashResetToken(resetToken), email]
         );
 
         // SIMULATED EMAIL - In production, use NodeMailer/Resend here.
@@ -1039,6 +1037,10 @@ app.post('/api/update-password', passwordResetLimiter, async (req, res) => {
 // ==========================================
 // BACKGROUND WORKER: Robust Auto-Scheduler
 // ==========================================
+// Schedule start/end times are compared against this server's local clock. Cloud hosts default
+// to UTC, so set TZ (e.g. TZ=America/Chicago) to the timezone instructors schedule in.
+console.log(`⏰ Scheduler timezone: ${Intl.DateTimeFormat().resolvedOptions().timeZone}${process.env.TZ ? '' : ' (set TZ to change)'}`);
+
 cron.schedule('* * * * *', async () => {
     console.log(`⏰ Scheduler tick: Checking database at ${new Date().toLocaleTimeString()}`);
 
@@ -1135,6 +1137,20 @@ app.get('/api/instructor/schedules', authenticateToken, async (req, res) => {
 
 
 // ==========================================
+// HEALTH CHECK (set as the health check path on Render/Railway)
+// ==========================================
+// 200 when the app and database are both reachable, 503 otherwise, so the platform
+// can hold traffic during a bad deploy and you can tell "app down" from "DB down".
+app.get('/healthz', async (req, res) => {
+    try {
+        await pool.query('SELECT 1');
+        res.status(200).json({ status: 'ok', database: 'up' });
+    } catch {
+        res.status(503).json({ status: 'degraded', database: 'down' });
+    }
+});
+
+// ==========================================
 // FALLBACK HANDLERS (must be registered after all routes)
 // ==========================================
 // Unknown API routes get JSON instead of an HTML page
@@ -1158,9 +1174,36 @@ app.use((err, req, res, next) => {
     res.status(status).json({ error: message });
 });
 
-// Start the server and listen on the port defined in our .env file (4000)
-const PORT = process.env.PORT; //|| 4000;
+// ==========================================
+// START + GRACEFUL SHUTDOWN
+// ==========================================
+// Railway/Render inject PORT; 4000 is the local default
+const PORT = Number(process.env.PORT) || 4000;
 
 server.listen(PORT, () => {
-    console.log(`🚀 Server is officially listening on http://localhost:${PORT}`);
+    console.log(`🚀 Server listening on port ${PORT}${IS_PRODUCTION ? '' : ` (http://localhost:${PORT})`}`);
+});
+
+// Platforms send SIGTERM on every redeploy/restart: stop accepting work, then close cleanly
+let shuttingDown = false;
+function shutdown(signal) {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    console.log(`🛑 ${signal} received, shutting down...`);
+
+    // Don't hang forever on stuck connections
+    setTimeout(() => process.exit(1), 10000).unref();
+
+    io.close();                       // Disconnects sockets and closes the HTTP server
+    server.close(async () => {
+        try { await pool.end(); } catch { /* already closed */ }
+        process.exit(0);
+    });
+}
+process.on('SIGTERM', () => shutdown('SIGTERM'));
+process.on('SIGINT', () => shutdown('SIGINT'));
+
+// Log instead of crashing on a stray rejected promise (e.g. a DB call outside a try/catch)
+process.on('unhandledRejection', (reason) => {
+    console.error('❌ Unhandled promise rejection:', reason);
 });

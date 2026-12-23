@@ -2,8 +2,14 @@
   "name": "anonymous-question-submission",
   "version": "1.0.0",
   "description": "An Anonymous Question Submission platform to improve classroom engagement between student and instructor",
-  "main": "index.js",
+  "main": "server.js",
+  "engines": {
+    "node": ">=20"
+  },
   "scripts": {
+    "start": "node server.js",
+    "dev": "nodemon server.js",
+    "db:init": "node scripts/init-db.js",
     "test": "echo \"Error: no test specified\" && exit 1"
   },
   "repository": {
