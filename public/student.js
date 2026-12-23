@@ -6,7 +6,7 @@ const classId = urlParams.get("classId");
 // The server rejects socket connections without a valid login token
 const socket = io({ auth: { token: localStorage.getItem("token") } });
 socket.on("connect_error", (err) => {
-    if (err && err.message === "unauthorized") showToast("Your session has expired. Please log in again.", "error");
+    if (err && err.message === "unauthorized") window.redirectToLogin();
 });
 
 const ICONS = {

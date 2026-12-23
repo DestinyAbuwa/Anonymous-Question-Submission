@@ -14,6 +14,7 @@ const http = require('http');
 const { Server } = require('socket.io');
 
 const helmet = require('helmet');
+const { sendPasswordResetEmail } = require('./config/mailer');
 const { rateLimit, ipKeyGenerator } = require('express-rate-limit');
 
 const IS_PRODUCTION = process.env.NODE_ENV === 'production';
@@ -27,6 +28,24 @@ if (!JWT_SECRET || JWT_SECRET.length < 32) {
     if (IS_PRODUCTION) throw new Error(`FATAL: ${msg}`);
     console.warn(`⚠️  ${msg} (allowed in development only)`);
 }
+
+// Secret code staff must enter to register as an Instructor. Unset = open in development,
+// refused in production (fails safe if the variable is forgotten).
+const INSTRUCTOR_SIGNUP_CODE = process.env.INSTRUCTOR_SIGNUP_CODE || '';
+if (IS_PRODUCTION && INSTRUCTOR_SIGNUP_CODE && INSTRUCTOR_SIGNUP_CODE.length < 12) {
+    throw new Error('FATAL: INSTRUCTOR_SIGNUP_CODE must be at least 12 characters.');
+}
+if (!INSTRUCTOR_SIGNUP_CODE) {
+    console.warn(IS_PRODUCTION
+        ? '⚠️  INSTRUCTOR_SIGNUP_CODE is not set: instructor sign-up is disabled.'
+        : '⚠️  INSTRUCTOR_SIGNUP_CODE is not set: anyone can register as an instructor (development only).');
+}
+
+// Public base URL used in emailed links. Never derived from the request's Host header,
+// which an attacker controls (password-reset link poisoning).
+const APP_URL = (process.env.APP_URL || (IS_PRODUCTION ? '' : `http://localhost:${Number(process.env.PORT) || 4000}`))
+    .trim().replace(/\/+$/, '');
+if (IS_PRODUCTION && !APP_URL) console.warn('⚠️  APP_URL is not set: password reset emails cannot be sent.');
 
 // Comma-separated list of allowed cross-origin frontends, e.g. "https://classqa.example.com".
 // Unset = same-origin only, which is all the bundled /public frontend needs.
@@ -57,10 +76,9 @@ app.set('io', io);
 app.use(helmet({
     contentSecurityPolicy: {
         directives: {
+            // No inline <script> blocks or onclick="" attributes anywhere: all JS lives in /public/*.js.
+            // (helmet's default script-src-attr 'none' blocks inline handlers.)
             scriptSrc: ["'self'"],
-            // The HTML still uses inline onclick="..." handlers; allow those until they're
-            // moved to addEventListener. Inline <script> blocks remain blocked.
-            scriptSrcAttr: ["'unsafe-inline'"],
             styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'],
             fontSrc: ["'self'", 'https://fonts.gstatic.com'],
             imgSrc: ["'self'", 'data:', 'https://images.unsplash.com'],
@@ -108,6 +126,18 @@ const passwordResetLimiter = rateLimit({
     standardHeaders: 'draft-8',
     legacyHeaders: false,
     message: limitMessage('Too many password reset attempts. Please try again later.')
+});
+
+// Wrong instructor invite codes per IP: stops guessing the code through the much looser authLimiter.
+// Only instructor sign-ups are counted, and successful ones don't count.
+const instructorCodeLimiter = rateLimit({
+    windowMs: 60 * 60 * 1000,
+    limit: 10,
+    skipSuccessfulRequests: true,
+    skip: (req) => req.body?.role !== 'Instructor',
+    standardHeaders: 'draft-8',
+    legacyHeaders: false,
+    message: limitMessage('Too many instructor sign-up attempts. Please try again later.')
 });
 
 // Per authenticated user (not IP) so students on shared Wi-Fi don't throttle each other.
@@ -167,6 +197,9 @@ function cleanTime(value) {
 
 // Socket.io room names are always strings so numeric and string IDs hit the same room
 const room = (sessionId) => String(sessionId);
+// Per-class rooms (prefixed so they never collide with numeric session rooms)
+const CLASS_ROOM_PREFIX = 'class:';
+const classRoom = (classId) => `${CLASS_ROOM_PREFIX}${classId}`;
 
 
 // Socket.io auth: every connection must present a valid JWT in the handshake
@@ -174,14 +207,36 @@ const room = (sessionId) => String(sessionId);
 io.use((socket, next) => {
     const token = socket.handshake.auth && socket.handshake.auth.token;
     if (typeof token !== 'string' || !token) return next(new Error('unauthorized'));
-    jwt.verify(token, JWT_SECRET, { algorithms: ['HS256'] }, (err, user) => {
+    jwt.verify(token, JWT_SECRET, { algorithms: ['HS256'] }, async (err, user) => {
         if (err || !user || !toId(user.user_id)) return next(new Error('unauthorized'));
+        try {
+            if (await isTokenRevoked(user)) return next(new Error('unauthorized'));
+        } catch (error) {
+            console.error('❌ Error checking socket token revocation:', error);
+            return next(new Error('unavailable'));
+        }
         socket.user = user;
         next();
     });
 });
 
-// NEW: Socket.io Connection Logic with Live Participant Counting
+io.on('connection', async (socket) => {
+    // Join a room for every class this user teaches or is enrolled in, so class-wide
+    // events (like a scheduled session auto-starting) only reach that class's members.
+    try {
+        const userId = socket.user.user_id;
+        const [classes] = await pool.execute(`
+            SELECT class_id FROM Classes WHERE instructor_id = ?
+            UNION
+            SELECT class_id FROM Enrollments WHERE user_id = ?
+        `, [userId, userId]);
+        if (socket.connected) socket.join(classes.map(c => classRoom(c.class_id)));
+    } catch (error) {
+        console.error('❌ Error joining class rooms for socket:', error);
+    }
+});
+
+// Session rooms with live participant counting
 io.on('connection', (socket) => {
     socket.on('joinSession', async (sessionId) => {
         const id = toId(sessionId);
@@ -203,7 +258,8 @@ io.on('connection', (socket) => {
     // When a user closes the tab or logs out
     socket.on('disconnecting', () => {
         for (const roomName of socket.rooms) {
-            if (roomName !== socket.id) {
+            // Only session rooms carry a participant count (skip the private room and class rooms)
+            if (roomName !== socket.id && !roomName.startsWith(CLASS_ROOM_PREFIX)) {
                 // Subtract 1 because they are currently disconnecting
                 const count = (io.sockets.adapter.rooms.get(roomName)?.size || 1) - 1;
                 io.to(roomName).emit('participantCount', count);
@@ -258,6 +314,40 @@ const profanityFilter = (req, res, next) => {
 // ==========================================
 // MIDDLEWARE: JWT Security Guard
 // ==========================================
+// ------------------------------------------
+// Optional schema features (detected read-only at startup)
+// ------------------------------------------
+// Users.password_changed_at lets a password reset log out every existing session.
+// Older databases may not have it yet; the app keeps working without it and logs how to add it.
+const schemaFeatures = { passwordChangedAt: false };
+pool.ready.then(async (connected) => {
+    if (!connected) return;
+    try {
+        const [rows] = await pool.query(
+            `SELECT 1 FROM information_schema.COLUMNS
+             WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'Users' AND COLUMN_NAME = 'password_changed_at'`
+        );
+        schemaFeatures.passwordChangedAt = rows.length > 0;
+        if (!schemaFeatures.passwordChangedAt) {
+            console.warn('⚠️  Users.password_changed_at is missing, so password resets will not log out old sessions. Run:\n' +
+                '    ALTER TABLE Users ADD COLUMN password_changed_at DATETIME NULL;');
+        }
+    } catch (error) {
+        console.error('❌ Could not inspect the database schema:', error.message);
+    }
+});
+
+// True if the token was issued before the user's last password reset (or the user no longer exists)
+async function isTokenRevoked(user) {
+    if (!schemaFeatures.passwordChangedAt) return false;
+    const [rows] = await pool.execute('SELECT password_changed_at FROM Users WHERE user_id = ?', [user.user_id]);
+    if (rows.length === 0) return true;
+    const changedAt = rows[0].password_changed_at;
+    // Both iat and DATETIME have 1-second resolution, so tokens from the same second as the
+    // reset are treated as old too (<=). Users log in again after the reset page redirects.
+    return Boolean(changedAt) && typeof user.iat === 'number' && user.iat * 1000 <= new Date(changedAt).getTime();
+}
+
 const authenticateToken = (req, res, next) => {
     // 1. Look for the badge in the headers
     const authHeader = req.headers['authorization'];
@@ -265,9 +355,18 @@ const authenticateToken = (req, res, next) => {
 
     if (!token) return res.status(401).json({ error: 'Access denied. Please log in.' });
 
-    // 2. Verify the badge is real and hasn't expired
-    jwt.verify(token, JWT_SECRET, { algorithms: ['HS256'] }, (err, user) => {
-        if (err || !user || !toId(user.user_id)) return res.status(403).json({ error: 'Invalid or expired token.' });
+    // 401 = "log in again" (the frontend redirects on it); 403 is reserved for "logged in but not allowed"
+    const expired = () => res.status(401).json({ error: 'Your session has expired. Please log in again.' });
+
+    // 2. Verify the badge is real, hasn't expired, and wasn't revoked by a password reset
+    jwt.verify(token, JWT_SECRET, { algorithms: ['HS256'] }, async (err, user) => {
+        if (err || !user || !toId(user.user_id)) return expired();
+        try {
+            if (await isTokenRevoked(user)) return expired();
+        } catch (error) {
+            console.error('❌ Error checking token revocation:', error);
+            return res.status(503).json({ error: 'Service temporarily unavailable. Please try again.' });
+        }
 
         // 3. Attach the user's data (like their user_id) to the request!
         req.user = user;
@@ -609,7 +708,15 @@ app.post('/api/questions/:questionId/upvote', authenticateToken, upvoteLimiter, 
 // ==========================================
 // API ROUTE: User Registration (WITH AUTO-LOGIN)
 // ==========================================
-app.post('/api/register', async (req, res) => {
+// Constant-time check of the instructor invite code. Hashing both sides first gives
+// equal-length buffers, so neither the content nor the length of the code leaks through timing.
+function isValidInstructorCode(code) {
+    if (typeof code !== 'string' || !INSTRUCTOR_SIGNUP_CODE) return false;
+    const digest = (value) => crypto.createHash('sha256').update(value).digest();
+    return crypto.timingSafeEqual(digest(code), digest(INSTRUCTOR_SIGNUP_CODE));
+}
+
+app.post('/api/register', instructorCodeLimiter, async (req, res) => {
     const { email, password, role } = req.body;
     const finalRole = role === undefined ? 'Student' : role;
     const full_name = typeof req.body.full_name === 'string' && req.body.full_name.trim()
@@ -624,6 +731,15 @@ app.post('/api/register', async (req, res) => {
     }
     if (!['Student', 'Instructor'].includes(finalRole)) {
         return res.status(400).json({ error: 'Invalid role.' });
+    }
+    if (finalRole === 'Instructor') {
+        if (!INSTRUCTOR_SIGNUP_CODE && IS_PRODUCTION) {
+            return res.status(403).json({ error: 'Instructor sign-up is currently disabled. Please contact your administrator.' });
+        }
+        // In development with no code configured, instructor sign-up stays open
+        if (INSTRUCTOR_SIGNUP_CODE && !isValidInstructorCode(req.body.instructor_code)) {
+            return res.status(403).json({ error: 'Invalid instructor invite code.' });
+        }
     }
 
     try {
@@ -644,6 +760,7 @@ app.post('/api/register', async (req, res) => {
             message: 'Account created securely!',
             token: token,
             role: finalRole,
+            user_id: result.insertId, // auth.js stores this, same as after login
             name: full_name // Send it back to the client
         });
 
@@ -971,16 +1088,17 @@ app.post('/api/reset-password', passwordResetLimiter, async (req, res) => {
             [hashResetToken(resetToken), email]
         );
 
-        // SIMULATED EMAIL - In production, use NodeMailer/Resend here.
-        // Never print live reset tokens to production logs.
-        if (result.affectedRows > 0 && IS_PRODUCTION) {
-            console.warn('⚠️  Password reset requested but no email service is configured.');
-        } else if (result.affectedRows > 0) {
-            console.log('\n=============================================');
-            console.log('🚨 SIMULATED PASSWORD RESET EMAIL 🚨');
-            console.log(`To: ${email}`);
-            console.log(`Link: http://localhost:${PORT}/reset.html?token=${resetToken}`);
-            console.log('=============================================\n');
+        // 3. Email the link. Not awaited: responding at the same speed whether or not the email
+        //    exists keeps response timing from revealing which emails are registered.
+        if (result.affectedRows > 0) {
+            if (!APP_URL) {
+                console.warn('⚠️  Password reset requested but APP_URL is not set; no email sent.');
+            } else {
+                const link = `${APP_URL}/reset.html?token=${resetToken}`;
+                sendPasswordResetEmail(email, link).catch((err) => {
+                    console.error('❌ Failed to send password reset email:', err.message);
+                });
+            }
         }
 
         // Security best practice: Always return success even if the email doesn't exist 
@@ -1019,9 +1137,12 @@ app.post('/api/update-password', passwordResetLimiter, async (req, res) => {
         // 2. Hash the new password
         const hashedPassword = await bcrypt.hash(newPassword, 10);
 
-        // 3. Update the password and instantly wipe the token so it can't be used again
+        // 3. Update the password and instantly wipe the token so it can't be used again.
+        //    password_changed_at also logs out every session that existed before the reset.
         await pool.execute(
-            'UPDATE Users SET password_hash = ?, reset_token = NULL, reset_expires = NULL WHERE user_id = ?',
+            schemaFeatures.passwordChangedAt
+                ? 'UPDATE Users SET password_hash = ?, reset_token = NULL, reset_expires = NULL, password_changed_at = NOW() WHERE user_id = ?'
+                : 'UPDATE Users SET password_hash = ?, reset_token = NULL, reset_expires = NULL WHERE user_id = ?',
             [hashedPassword, users[0].user_id]
         );
 
@@ -1042,8 +1163,6 @@ app.post('/api/update-password', passwordResetLimiter, async (req, res) => {
 console.log(`⏰ Scheduler timezone: ${Intl.DateTimeFormat().resolvedOptions().timeZone}${process.env.TZ ? '' : ' (set TZ to change)'}`);
 
 cron.schedule('* * * * *', async () => {
-    console.log(`⏰ Scheduler tick: Checking database at ${new Date().toLocaleTimeString()}`);
-
     try {
         const now = new Date();
         const daysMap = ['Su', 'M', 'T', 'W', 'Th', 'F', 'Sa'];
@@ -1064,16 +1183,13 @@ cron.schedule('* * * * *', async () => {
             // Split into exact day codes so "Th" never matches Tuesday's "T"
             const isToday = String(session.recurring_days || '').split(',').map(d => d.trim()).includes(currentDay);
 
-            // X-RAY LOG: See exactly what the server is comparing
-            console.log(`🔍 Inspecting "${session.session_name}": Today=${currentDay} (Needs ${session.recurring_days}), Now=${currentTime} (Needs ${dbTime})`);
-
             if (isToday && dbTime === currentTime) {
                 console.log(`🚀 AUTO-STARTING: ${session.session_name}`);
 
                 await pool.execute('UPDATE Sessions SET is_active = TRUE WHERE session_id = ?', [session.session_id]);
 
-                // THE FIX: Use the global 'io' object directly, and broadcast an auto-start event
-                io.emit('sessionAutoStarted', session.class_id);
+                // Only this class's instructor and enrolled students are told (see classRoom)
+                io.to(classRoom(session.class_id)).emit('sessionAutoStarted', session.class_id);
             }
         }
 

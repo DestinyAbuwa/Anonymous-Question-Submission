@@ -19,7 +19,7 @@
 
             <button id="theme-toggle" class="theme-btn" aria-label="Toggle dark mode"></button>
             <div class="nav-divider"></div>
-            <button onclick="logout()" class="nav-logout-btn">Log Out</button>
+            <button type="button" data-action="logout" class="nav-logout-btn">Log Out</button>
         </div>
     </nav>
 
@@ -115,7 +115,7 @@
 
                         <h3 class="session-title" id="current-session-name">---</h3>
 
-                        <button id="end-session-btn" onclick="endSession()" class="end-session-btn">
+                        <button id="end-session-btn" class="end-session-btn">
                             End Live Session
                         </button>
                     </div>
@@ -149,9 +149,9 @@
 
                         <!-- Action Buttons -->
                         <div class="form-actions">
-                            <button id="start-session-btn" onclick="startSession()" class="submit-btn btn-inline">Start
+                            <button id="start-session-btn" class="submit-btn btn-inline">Start
                                 Live</button>
-                            <button id="schedule-session-btn" onclick="scheduleSession()"
+                            <button id="schedule-session-btn"
                                 class="submit-btn btn-inline btn-muted">Schedule</button>
                         </div>
                     </div>
@@ -196,7 +196,7 @@
                 <div id="active-filters" class="filter-bar" hidden>
                     <span class="filter-bar-label">Filtering by:</span>
                     <span id="current-filter-badge" class="tag-badge"></span>
-                    <button onclick="clearTagFilter()" class="link-btn-danger">✖ Clear Filter</button>
+                    <button type="button" id="clear-filter-btn" class="link-btn-danger">✖ Clear Filter</button>
                 </div>
 
                 <div id="questions-container" aria-live="polite"></div>

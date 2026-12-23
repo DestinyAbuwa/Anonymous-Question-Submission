@@ -8,7 +8,7 @@ let feedHasLoaded = false;  // Skeletons only show before the first successful l
 // The server rejects socket connections without a valid login token
 const socket = io({ auth: { token: localStorage.getItem("token") } });
 socket.on("connect_error", (err) => {
-    if (err && err.message === "unauthorized") showToast("Your session has expired. Please log in again.", "error");
+    if (err && err.message === "unauthorized") window.redirectToLogin();
 });
 
 // ==========================================
@@ -171,6 +171,10 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     document.getElementById('feed-sort-toggle')?.addEventListener('change', fetchQuestions);
     document.getElementById('export-csv-btn').addEventListener('click', exportSessionCsv);
+    document.getElementById('start-session-btn').addEventListener('click', startSession);
+    document.getElementById('schedule-session-btn').addEventListener('click', scheduleSession);
+    document.getElementById('end-session-btn').addEventListener('click', endSession);
+    document.getElementById('clear-filter-btn').addEventListener('click', clearTagFilter);
     document.getElementById('questions-container').addEventListener('click', handleFeedClick);
     initNotificationSettings();
 

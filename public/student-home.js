@@ -71,6 +71,16 @@ function renderClasses(classes) {
 function showJoinModal() { document.getElementById('join-class-modal').style.display = 'flex'; }
 function hideJoinModal() { document.getElementById('join-class-modal').style.display = 'none'; }
 
+// Wired here instead of inline onclick/onsubmit attributes (blocked by the Content-Security-Policy)
+document.addEventListener('DOMContentLoaded', () => {
+    document.getElementById('show-join-modal-btn').addEventListener('click', showJoinModal);
+    document.getElementById('cancel-join-btn').addEventListener('click', hideJoinModal);
+    document.getElementById('join-class-form').addEventListener('submit', (event) => {
+        event.preventDefault();
+        handleJoinClass();
+    });
+});
+
 async function handleJoinClass() {
     const codeInput = document.getElementById('join-code-input');
     const token = localStorage.getItem('token');

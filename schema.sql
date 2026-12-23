@@ -21,6 +21,7 @@ CREATE TABLE Users (
     password_hash VARCHAR(255) NOT NULL,
     reset_token VARCHAR(255) NULL,
     reset_expires DATETIME NULL,
+    password_changed_at DATETIME NULL, -- Set on password reset; logins issued before it are rejected
     role ENUM('Student', 'Instructor') NOT NULL
 );
 

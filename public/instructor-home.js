@@ -106,10 +106,8 @@ function renderClasses(classes, activeSessionMap = {}) {
         let cardContent = `
             <div class="class-card-header" style="display: flex; justify-content: space-between; align-items: flex-start;">
                 <h3>${escapeHTML(c.class_name)}</h3>
-                <button onclick="event.stopPropagation(); deleteClass(${Number(c.class_id)})" 
-                        style="background: transparent; border: none; color: var(--text-color); opacity: 0.7; cursor: pointer; font-size: 1.2rem; transition: 0.2s;" 
-                        onmouseover="this.style.opacity='1'; this.style.color='#e74c3c';" 
-                        onmouseout="this.style.opacity='0.7'; this.style.color='var(--text-color)';">
+                <button type="button" class="class-delete-btn" data-action="delete-class"
+                        data-class-id="${Number(c.class_id)}" aria-label="Delete class">
                     <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>
                 </button>
             </div>
@@ -125,8 +123,7 @@ function renderClasses(classes, activeSessionMap = {}) {
                         <span class="pulse-dot"></span>
                         LIVE: ${escapeHTML(activeSession.session_name)}
                     </div>
-                    <button 
-                        onclick="event.stopPropagation(); window.location.href = 'instructor.html?classId=${Number(c.class_id)}'"
+                    <button type="button" data-action="open-class" data-class-id="${Number(c.class_id)}"
                         class="submit-btn" style="padding: 10px; font-size: 0.95em;">
                         Continue Session &rarr;
                     </button>
@@ -143,9 +140,35 @@ function renderClasses(classes, activeSessionMap = {}) {
     });
 }
 
+// One delegated listener for the card buttons (no inline onclick, for the CSP).
+// The data-* values come from Number(), never raw user text.
+function handleClassGridClick(event) {
+    const button = event.target.closest('button[data-action]');
+    if (!button) return;
+    event.stopPropagation(); // Don't also trigger the card's own click
+    const id = Number(button.dataset.classId);
+    if (!Number.isInteger(id) || id <= 0) return;
+
+    if (button.dataset.action === 'delete-class') deleteClass(id);
+    else if (button.dataset.action === 'open-class') window.location.href = `instructor.html?classId=${id}`;
+}
+
 // Modal Logic
 function showCreateModal() { document.getElementById('create-class-modal').style.display = 'flex'; }
 function hideCreateModal() { document.getElementById('create-class-modal').style.display = 'none'; }
+
+document.addEventListener('DOMContentLoaded', () => {
+    // Capture phase: runs before the card's own onclick, so stopPropagation() keeps
+    // the delete button from also opening the class
+    document.getElementById('class-grid').addEventListener('click', handleClassGridClick, true);
+    document.getElementById('show-create-modal-btn').addEventListener('click', showCreateModal);
+    document.getElementById('cancel-create-btn').addEventListener('click', hideCreateModal);
+    document.getElementById('confirm-cancel-btn').addEventListener('click', hideConfirmModal);
+    document.getElementById('create-class-form').addEventListener('submit', (event) => {
+        event.preventDefault();
+        handleCreateClass();
+    });
+});
 
 // Create logic (Auto-refreshes the grid without reloading the page!)
 // 3. Update handleCreateClass() to use Toast Notifications instead of alerts

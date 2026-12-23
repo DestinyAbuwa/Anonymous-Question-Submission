@@ -39,11 +39,37 @@ document.addEventListener('DOMContentLoaded', () => {
 // ==========================================
 // GLOBAL LOGOUT FUNCTION
 // ==========================================
+const AUTH_KEYS = ['token', 'role', 'userId', 'name'];
+
+// Every page's "Log Out" button is marked data-action="logout" (no inline onclick, for the CSP)
+document.addEventListener('click', (event) => {
+    if (event.target.closest('[data-action="logout"]')) logout();
+});
+
 function logout() {
-    localStorage.removeItem('token');
-    localStorage.removeItem('role');
+    AUTH_KEYS.forEach(key => localStorage.removeItem(key));
     window.location.href = 'index.html';
 }
+
+// Clears the stored login and sends the user to the login page with an "expired" notice
+window.redirectToLogin = function () {
+    AUTH_KEYS.forEach(key => localStorage.removeItem(key));
+    if (!window.location.pathname.endsWith('auth.html')) window.location.href = 'auth.html?expired=1';
+};
+
+// Any authenticated API call that comes back 401 means the token expired or was revoked.
+// Wrapping fetch here covers every page's API calls in one place. Requests without an
+// Authorization header (login, register, password reset) are left alone, so a wrong
+// password still shows its normal error.
+(function () {
+    const originalFetch = window.fetch.bind(window);
+    window.fetch = async function (input, init = {}) {
+        const response = await originalFetch(input, init);
+        const headers = new Headers(init.headers || {});
+        if (response.status === 401 && headers.has('Authorization')) window.redirectToLogin();
+        return response;
+    };
+})();
 
 // ==========================================
 // GLOBAL SECURITY HELPER

@@ -18,6 +18,24 @@ Open http://localhost:4000. Check http://localhost:4000/healthz: it should retur
 
 `npm run db:init` refuses to touch a database that already has the app's tables. `npm run db:init -- --force` drops and recreates them, **deleting all data**.
 
+In development, reset-password emails are printed to the server console (leave `SMTP_HOST` empty), and anyone can sign up as an instructor unless `INSTRUCTOR_SIGNUP_CODE` is set.
+
+### Upgrading an existing database
+
+Databases created before password-reset sessions were added need one extra column. Until it's added, a password reset won't log out other sessions; the server warns about this at startup:
+
+```sql
+ALTER TABLE Users ADD COLUMN password_changed_at DATETIME NULL;
+```
+
+## Tests
+
+```bash
+npm test
+```
+
+This starts the real server against MySQL and checks login, the instructor invite code, access control, rate limits, CSV export, sockets and the full password-reset flow. It uses `DB_NAME`, or `TEST_DB_NAME` if set (recommended: a separate database initialized with `npm run db:init`). The test users and classes it creates are deleted again afterwards. Socket tests need Node 22+ and are skipped on older versions.
+
 ## Environment variables
 
 Every variable is documented in [`.env.example`](.env.example). For production you must set:
@@ -30,6 +48,9 @@ Every variable is documented in [`.env.example`](.env.example). For production y
 | `TZ` | Timezone instructors schedule in, e.g. `America/Chicago` (hosts default to UTC) |
 | `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD`, `DB_NAME` | From your MySQL provider |
 | `DB_SSL` | `true` for any database reached over the public internet |
+| `INSTRUCTOR_SIGNUP_CODE` | 12+ character code you give teaching staff (instructor sign-up is disabled without it) |
+| `APP_URL` | Your public URL, e.g. `https://classqa.example.com` (used in reset emails) |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `MAIL_FROM` | From your email provider (any SMTP service, e.g. Resend or SendGrid) |
 
 Leave `PORT` unset (the platform provides it) and leave `CLIENT_ORIGIN` empty unless the frontend is hosted on a different domain.
 
@@ -68,6 +89,7 @@ Render has no managed MySQL, so use an external provider (e.g. Aiven, or a Railw
 - The startup log prints `Scheduler timezone: ...`. Confirm it matches `TZ`.
 - Run **one** instance. Rate limits and live-session sockets are kept in memory, so they aren't shared across replicas.
 - Question timestamps are stored in UTC. The CSV export's "Submitted At (UTC)" column is in UTC.
+- Use "Forgot Password?" with your own account to confirm a reset email arrives and its link opens on `APP_URL`. The startup log warns if SMTP, `APP_URL` or `INSTRUCTOR_SIGNUP_CODE` is missing.
 
 ## 🚀 Project Roadmap & Features
 

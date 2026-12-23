@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Reset Password - ClassQ&A</title>
+    <!-- The reset token is in the URL: don't leak it to other sites through the Referer header -->
+    <meta name="referrer" content="no-referrer">
+    <link rel="stylesheet" href="style.css">
+    <script src="theme.js"></script>
+</head>
+
+<body>
+    <main class="reset-page">
+        <section class="panel reset-card">
+            <h2 class="reset-title">Choose a New Password</h2>
+
+            <!-- Shown when the link has no valid-looking token -->
+            <div id="reset-invalid" hidden>
+                <p class="reset-subtitle">This reset link is invalid or incomplete. Request a new one from the login
+                    page.</p>
+                <a href="auth.html" class="submit-btn reset-link-btn">Back to Log In</a>
+            </div>
+
+            <form id="reset-form" hidden>
+                <p class="reset-subtitle">Enter a new password for your account. The link expires one hour after it
+                    was sent.</p>
+
+                <label for="new-password" class="reset-label">New Password</label>
+                <input type="password" id="new-password" autocomplete="new-password" minlength="6" maxlength="128"
+                    required>
+
+                <label for="confirm-password" class="reset-label">Confirm New Password</label>
+                <input type="password" id="confirm-password" autocomplete="new-password" minlength="6"
+                    maxlength="128" required>
+
+                <button type="submit" id="reset-submit-btn" class="submit-btn">Update Password</button>
+                <p class="reset-footer"><a href="auth.html">Back to Log In</a></p>
+            </form>
+        </section>
+    </main>
+
+    <script src="reset.js"></script>
+</body>
+
+</html>

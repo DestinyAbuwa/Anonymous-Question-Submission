@@ -139,7 +139,7 @@
                     <h2 style="margin-bottom: 5px; color: var(--heading-color);">Welcome Back</h2>
                     <p class="subtitle" style="margin-top: 0;">Enter your credentials to access your dashboard.</p>
 
-                    <button type="button" class="google-btn" onclick="alert('Google OAuth coming soon!')">
+                    <button type="button" id="google-signin-btn" class="google-btn">
                         <!-- Clean Google SVG -->
                         <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" width="18px" height="18px">
                             <path fill="#FFC107"
@@ -167,7 +167,7 @@
                     <div
                         style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 5px;">
                         <label style="font-weight: bold; margin: 0; color: var(--heading-color);">Password</label>
-                        <a href="#" onclick="showResetModal()"
+                        <a href="#" id="forgot-password-link"
                             style="font-size: 0.85em; color: #3498db; text-decoration: none;">Forgot Password?</a>
                     </div>
                     <input type="password" id="login-password" required style="margin-bottom: 25px;">
@@ -202,6 +202,12 @@
                             Title</label>
                         <input type="text" id="reg-name" placeholder="e.g., Dr. Smith"
                             style="width: 100%; padding: 12px; border-radius: 8px; border: 1px solid var(--border-color);">
+
+                        <label for="reg-instructor-code"
+                            style="display: block; margin: 15px 0 5px; font-weight: 600;">Instructor Invite Code</label>
+                        <input type="password" id="reg-instructor-code" autocomplete="off"
+                            placeholder="Provided by your administrator"
+                            style="width: 100%; padding: 12px; border-radius: 8px; border: 1px solid var(--border-color);">
                     </div>
 
                     <button type="submit" class="submit-btn">Create Account</button>
@@ -217,9 +223,9 @@
                 <p style="color:var(--muted-text); font-size:0.9rem;">Enter your account email and we will send you a
                     reset link.</p>
                 <input type="email" id="reset-email-input" placeholder="Your email address" required>
-                <button onclick="handlePasswordReset()" class="submit-btn" style="margin-top: 15px;">Send Reset
+                <button type="button" id="send-reset-btn" class="submit-btn" style="margin-top: 15px;">Send Reset
                     Link</button>
-                <button onclick="hideResetModal()" class="submit-btn"
+                <button type="button" id="cancel-reset-btn" class="submit-btn"
                     style="background-color: var(--bg-color); color: var(--text-color); border: 1px solid var(--border-color); margin-top: 10px;">Cancel</button>
             </div>
         </div>
