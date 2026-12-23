@@ -403,6 +403,84 @@ app.get('/api/questions/:sessionId', authenticateToken, async (req, res) => {
 });
 
 // ==========================================
+// API ROUTE: Export a Session's Questions as CSV (instructor only)
+// ==========================================
+// RFC 4180 field: always quoted, inner quotes doubled. Cells starting with = + - @ (or tab/CR)
+// get a leading apostrophe so spreadsheet apps don't run student text as a formula.
+function csvField(value) {
+    let text = value === null || value === undefined ? '' : String(value);
+    if (/^[=+\-@\t\r]/.test(text)) text = `'${text}`;
+    return `"${text.replace(/"/g, '""')}"`;
+}
+
+app.get('/api/sessions/:sessionId/export', authenticateToken, async (req, res) => {
+    const sessionId = toId(req.params.sessionId);
+    if (!sessionId) return res.status(400).json({ error: 'Invalid session.' });
+
+    try {
+        // Ownership check: the session must belong to a class this instructor owns
+        const [sessions] = await pool.execute(`
+            SELECT s.session_name, c.class_name
+            FROM Sessions s
+            JOIN Classes c ON s.class_id = c.class_id
+            WHERE s.session_id = ? AND c.instructor_id = ?
+        `, [sessionId, req.user.user_id]);
+        if (sessions.length === 0) return res.status(404).json({ error: 'Session not found.' });
+
+        // Every question in the session (all statuses), oldest first. No user_id: questions are anonymous.
+        // Timestamps are formatted in SQL so they come out exactly as stored, with no timezone shift.
+        const [questions] = await pool.execute(`
+            SELECT
+                q.question_id,
+                DATE_FORMAT(q.timestamp, '%Y-%m-%d %H:%i:%s') AS submitted_at,
+                q.content,
+                q.status,
+                q.is_pinned,
+                (SELECT GROUP_CONCAT(DISTINCT t.tag_name ORDER BY t.tag_name SEPARATOR '; ')
+                   FROM Tags t WHERE t.question_id = q.question_id) AS tags,
+                (SELECT COUNT(*) FROM Interactions i
+                   WHERE i.question_id = q.question_id AND i.interaction_type = 'Upvote') AS upvotes
+            FROM Questions q
+            WHERE q.session_id = ?
+            ORDER BY q.timestamp ASC, q.question_id ASC
+        `, [sessionId]);
+
+        // Nothing to export: 204 lets the client show a friendly toast instead of downloading an empty file
+        if (questions.length === 0) return res.status(204).end();
+
+        const header = ['Question ID', 'Submitted At', 'Question', 'Tags', 'Upvotes', 'Status', 'Answered', 'Pinned'];
+        const rows = questions.map(q => [
+            q.question_id,
+            q.submitted_at,
+            q.content,
+            q.tags || '',
+            Number(q.upvotes) || 0,
+            q.status,
+            q.status === 'Answered' ? 'Yes' : 'No',
+            q.is_pinned ? 'Yes' : 'No'
+        ]);
+        // RFC 4180 uses CRLF line breaks; the UTF-8 BOM makes Excel detect the encoding correctly
+        const csv = '\uFEFF' + [header, ...rows].map(r => r.map(csvField).join(',')).join('\r\n') + '\r\n';
+
+        // ASCII fallback filename plus RFC 5987 filename* for non-ASCII session names
+        const { session_name, class_name } = sessions[0];
+        const baseName = `${class_name} - ${session_name} - questions`;
+        const asciiName = baseName.replace(/[^A-Za-z0-9 ._-]/g, '').replace(/\s+/g, '_').slice(0, 120) || `session-${sessionId}`;
+        const utf8Name = encodeURIComponent(baseName.replace(/[\\/:*?"<>|\r\n]/g, '').slice(0, 120) + '.csv');
+
+        res.set({
+            'Content-Type': 'text/csv; charset=utf-8',
+            'Content-Disposition': `attachment; filename="${asciiName}.csv"; filename*=UTF-8''${utf8Name}`,
+            'Cache-Control': 'no-store'
+        });
+        res.status(200).send(csv);
+    } catch (error) {
+        console.error('❌ Error exporting session CSV:', error);
+        res.status(500).json({ error: 'Failed to export questions.' });
+    }
+});
+
+// ==========================================
 // API ROUTE: Schedule a Recurring Session
 // ==========================================
 app.post('/api/sessions/schedule', authenticateToken, async (req, res) => {

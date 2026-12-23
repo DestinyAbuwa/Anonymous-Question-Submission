@@ -1544,6 +1544,25 @@ div {
     margin: 0;
 }
 
+.feed-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+/* Header-sized variant of .submit-btn.btn-inline (matches .sort-select height) */
+.submit-btn.btn-inline.btn-compact {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 8px 14px;
+    font-size: 0.9em;
+}
+
+.submit-btn.btn-compact[hidden] {
+    display: none;
+}
+
 .live-count-badge {
     display: inline-flex;
     align-items: center;

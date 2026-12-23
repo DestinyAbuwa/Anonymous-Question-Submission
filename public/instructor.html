@@ -173,10 +173,23 @@
                         </svg>
                         <span id="participant-count">1</span> Online
                     </div>
-                    <select id="feed-sort-toggle" class="sort-select" aria-label="Sort questions">
-                        <option value="upvotes">Top Voted</option>
-                        <option value="recent">Most Recent</option>
-                    </select>
+                    <div class="feed-actions">
+                        <button id="export-csv-btn" type="button" class="submit-btn btn-inline btn-muted btn-compact"
+                            title="Download this session's questions as a CSV file" hidden>
+                            <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none"
+                                stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"
+                                aria-hidden="true">
+                                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                                <polyline points="7 10 12 15 17 10" />
+                                <line x1="12" y1="15" x2="12" y2="3" />
+                            </svg>
+                            Export CSV
+                        </button>
+                        <select id="feed-sort-toggle" class="sort-select" aria-label="Sort questions">
+                            <option value="upvotes">Top Voted</option>
+                            <option value="recent">Most Recent</option>
+                        </select>
+                    </div>
                 </div>
 
                 <!-- Active Filter Bar -->

@@ -170,6 +170,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     });
 
     document.getElementById('feed-sort-toggle')?.addEventListener('change', fetchQuestions);
+    document.getElementById('export-csv-btn').addEventListener('click', exportSessionCsv);
     document.getElementById('questions-container').addEventListener('click', handleFeedClick);
     initNotificationSettings();
 
@@ -202,6 +203,76 @@ function showActiveSessionUI(sessionName) {
     document.getElementById('start-session-panel').hidden = true;
     document.getElementById('active-session-panel').hidden = false;
     document.getElementById('current-session-name').textContent = sessionName;
+    setExportSession(activeSessionId);
+}
+
+// ==========================================
+// CSV EXPORT
+// ==========================================
+// Remembers the most recent session (even after it ends) so questions can be exported after class
+let exportSessionId = null;
+
+function setExportSession(sessionId) {
+    exportSessionId = sessionId;
+    document.getElementById('export-csv-btn').hidden = !exportSessionId;
+}
+
+// Pulls the filename out of Content-Disposition, preferring the UTF-8 filename* form
+function filenameFromDisposition(header, fallback) {
+    if (!header) return fallback;
+    const utf8 = header.match(/filename\*=UTF-8''([^;]+)/i);
+    if (utf8) {
+        try { return decodeURIComponent(utf8[1]); } catch { /* fall through */ }
+    }
+    const plain = header.match(/filename="([^"]+)"/i);
+    return plain ? plain[1] : fallback;
+}
+
+async function exportSessionCsv() {
+    if (!exportSessionId) return showToast('Start a session before exporting questions.', 'info');
+
+    const button = document.getElementById('export-csv-btn');
+    setBusy(button, true);
+    startLoader();
+    try {
+        // Not using api(): that helper parses JSON, and this response is a file
+        const response = await fetch(`/api/sessions/${encodeURIComponent(exportSessionId)}/export`, {
+            headers: { 'Authorization': `Bearer ${localStorage.getItem('token')}` }
+        });
+
+        if (response.status === 204) {
+            return showToast('No questions in this session yet, so there is nothing to export.', 'info');
+        }
+        if (!response.ok) {
+            let data = null;
+            try { data = await response.json(); } catch { /* non-JSON error */ }
+            return showToast(errorMessage({ status: response.status, data }, 'Failed to export questions.'), 'error');
+        }
+
+        const blob = await response.blob();
+        const filename = filenameFromDisposition(
+            response.headers.get('Content-Disposition'),
+            `session-${exportSessionId}-questions.csv`
+        );
+
+        // Trigger the browser download, then free the object URL
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = filename;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+
+        showToast('CSV downloaded.', 'success');
+    } catch (error) {
+        console.error('CSV export failed:', error);
+        showToast('Cannot reach the server. Check your connection.', 'error');
+    } finally {
+        setBusy(button, false);
+        stopLoader();
+    }
 }
 
 function showStartSessionUI() {
