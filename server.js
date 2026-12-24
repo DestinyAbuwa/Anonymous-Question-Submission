@@ -14,6 +14,7 @@ const http = require('http');
 const { Server } = require('socket.io');
 
 const helmet = require('helmet');
+const QRCode = require('qrcode');
 const { sendPasswordResetEmail } = require('./config/mailer');
 const { rateLimit, ipKeyGenerator } = require('express-rate-limit');
 
@@ -319,18 +320,37 @@ const profanityFilter = (req, res, next) => {
 // ------------------------------------------
 // Users.password_changed_at lets a password reset log out every existing session.
 // Older databases may not have it yet; the app keeps working without it and logs how to add it.
-const schemaFeatures = { passwordChangedAt: false };
+// Sessions.schedule_id / started_at / ends_at let each meeting of a recurring schedule get its own
+// session; without them every meeting reuses the schedule's row (all weeks' questions in one session).
+// `npm run db:migrate` adds any missing columns.
+// Polls / PollOptions / PollVotes back live polls; without them the poll routes answer 503.
+const schemaFeatures = { passwordChangedAt: false, sessionRuns: false, polls: false };
 pool.ready.then(async (connected) => {
     if (!connected) return;
     try {
         const [rows] = await pool.query(
-            `SELECT 1 FROM information_schema.COLUMNS
-             WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'Users' AND COLUMN_NAME = 'password_changed_at'`
+            `SELECT TABLE_NAME, COLUMN_NAME FROM information_schema.COLUMNS
+             WHERE TABLE_SCHEMA = DATABASE()
+               AND ((TABLE_NAME = 'Users' AND COLUMN_NAME = 'password_changed_at')
+                 OR (TABLE_NAME = 'Sessions' AND COLUMN_NAME IN ('schedule_id', 'started_at', 'ends_at'))
+                 OR (TABLE_NAME IN ('Polls', 'PollOptions', 'PollVotes') AND COLUMN_NAME = 'poll_id'))`
         );
-        schemaFeatures.passwordChangedAt = rows.length > 0;
+        // Case-insensitive: MySQL on Windows/macOS (lower_case_table_names) reports "users", not "Users"
+        const has = (table, column) => rows.some(r =>
+            String(r.TABLE_NAME).toLowerCase() === table.toLowerCase() &&
+            String(r.COLUMN_NAME).toLowerCase() === column.toLowerCase());
+        schemaFeatures.passwordChangedAt = has('Users', 'password_changed_at');
+        schemaFeatures.sessionRuns = ['schedule_id', 'started_at', 'ends_at'].every(c => has('Sessions', c));
+        schemaFeatures.polls = ['Polls', 'PollOptions', 'PollVotes'].every(t => has(t, 'poll_id'));
+        if (!schemaFeatures.polls) {
+            console.warn('⚠️  The Polls tables are missing, so live polls are unavailable. Run: npm run db:migrate');
+        }
         if (!schemaFeatures.passwordChangedAt) {
-            console.warn('⚠️  Users.password_changed_at is missing, so password resets will not log out old sessions. Run:\n' +
-                '    ALTER TABLE Users ADD COLUMN password_changed_at DATETIME NULL;');
+            console.warn('⚠️  Users.password_changed_at is missing, so password resets will not log out old sessions. Run: npm run db:migrate');
+        }
+        if (!schemaFeatures.sessionRuns) {
+            console.warn('⚠️  Sessions.schedule_id/started_at/ends_at are missing, so every meeting of a recurring schedule ' +
+                'shares one session. Run: npm run db:migrate');
         }
     } catch (error) {
         console.error('❌ Could not inspect the database schema:', error.message);
@@ -482,19 +502,26 @@ app.get('/api/questions/:sessionId', authenticateToken, async (req, res) => {
             return res.status(403).json({ error: 'You do not have access to this session.' });
         }
 
+        // Open AND answered questions (clients show answered ones in their own section); removed
+        // ('Rejected') ones never leave the server. is_mine / my_upvote are about the requester only:
+        // the author's user_id is never sent, so questions stay anonymous to everyone else.
+        const viewerId = req.user.user_id;
         const [questions] = await pool.execute(`
-            SELECT 
+            SELECT
                 q.question_id, q.content, q.timestamp, q.status, q.is_pinned,
+                (q.user_id = ?) AS is_mine,
                 GROUP_CONCAT(t.tag_name) AS tags,
-                (SELECT COUNT(*) FROM Interactions i WHERE i.question_id = q.question_id AND i.interaction_type = 'Upvote') AS upvotes
+                (SELECT COUNT(*) FROM Interactions i WHERE i.question_id = q.question_id AND i.interaction_type = 'Upvote') AS upvotes,
+                EXISTS (SELECT 1 FROM Interactions i WHERE i.question_id = q.question_id
+                        AND i.user_id = ? AND i.interaction_type = 'Upvote') AS my_upvote
             FROM Questions q
             LEFT JOIN Tags t ON q.question_id = t.question_id
-            WHERE q.session_id = ? AND (q.status = 'Pending' OR q.status = 'Displayed')
+            WHERE q.session_id = ? AND q.status IN ('Pending', 'Displayed', 'Answered')
             GROUP BY q.question_id
             ${orderClause}
-        `, [sessionId]);
+        `, [viewerId, viewerId, sessionId]);
 
-        res.status(200).json(questions);
+        res.status(200).json(questions.map(q => ({ ...q, is_mine: Boolean(q.is_mine), my_upvote: Boolean(q.my_upvote) })));
     } catch (error) {
         console.error('❌ Error fetching questions:', error);
         res.status(500).json({ error: 'Failed to retrieve questions.' });
@@ -554,7 +581,7 @@ app.get('/api/sessions/:sessionId/export', authenticateToken, async (req, res) =
             q.content,
             q.tags || '',
             Number(q.upvotes) || 0,
-            q.status,
+            q.status === 'Rejected' ? 'Removed' : q.status, // Removed by the instructor
             q.status === 'Answered' ? 'Yes' : 'No',
             q.is_pinned ? 'Yes' : 'No'
         ]);
@@ -580,30 +607,88 @@ app.get('/api/sessions/:sessionId/export', authenticateToken, async (req, res) =
 });
 
 // ==========================================
+// API ROUTE: Session History for a Class (instructor only)
+// ==========================================
+// Every session ever run for the class, newest first, with question counts and the time of the
+// first/last question (Sessions has no created_at, so question timestamps date the session).
+// Lets instructors find and export a session after it has ended.
+app.get('/api/classes/:classId/sessions', authenticateToken, async (req, res) => {
+    const classId = toId(req.params.classId);
+    if (!classId) return res.status(400).json({ error: 'Invalid class.' });
+
+    try {
+        // 404 (not 403) so class IDs can't be probed, same as GET /api/classes/:classId
+        if (!(await ownsClass(classId, req.user.user_id))) return res.status(404).json({ error: 'Class not found.' });
+
+        // Times are UTC (see config/db.js); the ISO 'Z' suffix lets the browser show local time.
+        // started_at is NULL for sessions from before it existed (and on unmigrated databases).
+        const startedAt = schemaFeatures.sessionRuns
+            ? `DATE_FORMAT(s.started_at, '%Y-%m-%dT%H:%i:%sZ')`
+            : 'NULL';
+        const [sessions] = await pool.execute(`
+            SELECT
+                s.session_id, s.session_name, s.is_active, s.start_time, s.end_time, s.recurring_days,
+                ${startedAt} AS started_at,
+                COUNT(q.question_id) AS question_count,
+                COALESCE(SUM(q.status = 'Answered'), 0) AS answered_count,
+                DATE_FORMAT(MIN(q.timestamp), '%Y-%m-%dT%H:%i:%sZ') AS first_question_at,
+                DATE_FORMAT(MAX(q.timestamp), '%Y-%m-%dT%H:%i:%sZ') AS last_question_at
+            FROM Sessions s
+            LEFT JOIN Questions q ON q.session_id = s.session_id
+            WHERE s.class_id = ?
+            GROUP BY s.session_id
+            -- An idle schedule row with no questions is a template (listed under Upcoming Schedules),
+            -- not a meeting that happened
+            HAVING NOT (s.start_time IS NOT NULL AND s.recurring_days IS NOT NULL AND s.recurring_days <> ''
+                        AND s.is_active = FALSE AND COUNT(q.question_id) = 0)
+            ORDER BY s.session_id DESC
+        `, [classId]);
+
+        res.status(200).json(sessions.map(s => ({
+            ...s,
+            is_active: Boolean(s.is_active),
+            question_count: Number(s.question_count) || 0,
+            answered_count: Number(s.answered_count) || 0
+        })));
+    } catch (error) {
+        console.error('❌ Error fetching session history:', error);
+        res.status(500).json({ error: 'Failed to load past sessions.' });
+    }
+});
+
+// ==========================================
 // API ROUTE: Schedule a Recurring Session
 // ==========================================
-app.post('/api/sessions/schedule', authenticateToken, async (req, res) => {
-    const classId = toId(req.body.class_id);
-    const sessionName = cleanText(req.body.session_name, MAX_NAME_LENGTH);
-    const startTime = cleanTime(req.body.start_time);
-    const endTime = cleanTime(req.body.end_time);
-    const days = typeof req.body.recurring_days === 'string'
-        ? req.body.recurring_days.split(',').map(d => d.trim()).filter(Boolean)
+// Validates a schedule's topic, times and days (shared by create and edit).
+// Returns { error } or { sessionName, startTime, endTime, orderedDays }.
+function parseSchedule(body) {
+    const sessionName = cleanText(body.session_name, MAX_NAME_LENGTH);
+    const startTime = cleanTime(body.start_time);
+    const endTime = cleanTime(body.end_time);
+    const days = typeof body.recurring_days === 'string'
+        ? body.recurring_days.split(',').map(d => d.trim()).filter(Boolean)
         : [];
 
-    if (!classId) return res.status(400).json({ error: 'Invalid class.' });
-    if (!sessionName) return res.status(400).json({ error: `Session topic must be 1-${MAX_NAME_LENGTH} characters.` });
-    if (!startTime || !endTime) return res.status(400).json({ error: 'Please choose a valid start and end time.' });
-    if (endTime <= startTime) return res.status(400).json({ error: 'End time must be after start time.' });
+    if (!sessionName) return { error: `Session topic must be 1-${MAX_NAME_LENGTH} characters.` };
+    if (!startTime || !endTime) return { error: 'Please choose a valid start and end time.' };
+    if (endTime <= startTime) return { error: 'End time must be after start time.' };
     if (days.length === 0 || days.some(d => !ALLOWED_DAYS.includes(d))) {
-        return res.status(400).json({ error: 'Please select at least one valid day.' });
+        return { error: 'Please select at least one valid day.' };
     }
+    // Keep days in weekday order so they display consistently
+    const orderedDays = ALLOWED_DAYS.filter(d => days.includes(d)).join(',');
+    return { sessionName, startTime, endTime, orderedDays };
+}
+
+app.post('/api/sessions/schedule', authenticateToken, async (req, res) => {
+    const classId = toId(req.body.class_id);
+    if (!classId) return res.status(400).json({ error: 'Invalid class.' });
+    const schedule = parseSchedule(req.body);
+    if (schedule.error) return res.status(400).json({ error: schedule.error });
+    const { sessionName, startTime, endTime, orderedDays } = schedule;
 
     try {
         if (!(await ownsClass(classId, req.user.user_id))) return res.status(403).json({ error: 'Unauthorized.' });
-
-        // Keep days in weekday order so they display consistently
-        const orderedDays = ALLOWED_DAYS.filter(d => days.includes(d)).join(',');
 
         await pool.execute(
             'INSERT INTO Sessions (class_id, session_name, is_active, start_time, end_time, recurring_days) VALUES (?, ?, FALSE, ?, ?, ?)',
@@ -664,6 +749,50 @@ app.patch('/api/questions/:questionId/pin', authenticateToken, instructorQuestio
     'Pin toggled!'
 ));
 
+// Remove an inappropriate question: hidden from every feed, kept (status "Rejected") in the CSV
+app.patch('/api/questions/:questionId/remove', authenticateToken, instructorQuestionAction(
+    () => ({ sql: `UPDATE Questions SET status = 'Rejected', is_pinned = FALSE WHERE question_id = ?`, params: [] }),
+    'Question removed.'
+));
+
+// ==========================================
+// API ROUTE: Delete Your Own Question (the student who asked it)
+// ==========================================
+// A hard delete (with its tags and upvotes): the author changed their mind, so it doesn't
+// appear in the CSV either. Only the author can do this; instructors use /remove instead.
+app.delete('/api/questions/:questionId', authenticateToken, async (req, res) => {
+    const questionId = toId(req.params.questionId);
+    if (!questionId) return res.status(400).json({ error: 'Invalid question.' });
+
+    let connection;
+    try {
+        connection = await pool.getConnection();
+        await connection.beginTransaction();
+        const [rows] = await connection.execute(
+            'SELECT session_id FROM Questions WHERE question_id = ? AND user_id = ? FOR UPDATE',
+            [questionId, req.user.user_id]
+        );
+        // Same 404 for "doesn't exist" and "not yours", so question ownership can't be probed
+        if (rows.length === 0) {
+            await connection.rollback();
+            return res.status(404).json({ error: 'Question not found.' });
+        }
+        await connection.execute('DELETE FROM Interactions WHERE question_id = ?', [questionId]);
+        await connection.execute('DELETE FROM Tags WHERE question_id = ?', [questionId]);
+        await connection.execute('DELETE FROM Questions WHERE question_id = ?', [questionId]);
+        await connection.commit();
+
+        io.to(room(rows[0].session_id)).emit('updateFeed');
+        res.status(200).json({ message: 'Question deleted.' });
+    } catch (error) {
+        if (connection) await connection.rollback().catch(() => { });
+        console.error('❌ Error deleting question:', error);
+        res.status(500).json({ error: 'Failed to delete question.' });
+    } finally {
+        if (connection) connection.release();
+    }
+});
+
 
 // ==========================================
 // API ROUTE: Toggle Upvote (Add or Remove)
@@ -675,7 +804,7 @@ app.post('/api/questions/:questionId/upvote', authenticateToken, upvoteLimiter, 
 
     try {
         // Fetch the session_id so we know which room to broadcast to
-        const [qData] = await pool.execute('SELECT session_id FROM Questions WHERE question_id = ?', [questionId]);
+        const [qData] = await pool.execute("SELECT session_id FROM Questions WHERE question_id = ? AND status <> 'Rejected'", [questionId]);
         if (qData.length === 0) return res.status(404).json({ error: 'Question not found.' });
         const sessionId = qData[0].session_id;
 
@@ -823,23 +952,156 @@ app.post('/api/login', loginLimiter, async (req, res) => {
     }
 });
 
+// ==========================================
+// JOIN CODES
+// ==========================================
+// 6 characters from an alphabet without look-alikes (no 0/O, 1/I/L), so a code read off a
+// projector is easy to type. crypto.randomInt is unbiased and unpredictable.
+const JOIN_CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+function newJoinCode() {
+    let code = '';
+    for (let i = 0; i < 6; i++) code += JOIN_CODE_ALPHABET[crypto.randomInt(JOIN_CODE_ALPHABET.length)];
+    return code;
+}
+
+// Runs write(code) with fresh codes until one isn't already taken (join_code is UNIQUE)
+async function withUniqueJoinCode(write) {
+    for (let attempt = 0; attempt < 5; attempt++) {
+        const code = newJoinCode();
+        try {
+            await write(code);
+            return code;
+        } catch (error) {
+            if (error.code !== 'ER_DUP_ENTRY') throw error;
+        }
+    }
+    throw new Error('Could not generate a unique join code.');
+}
+
 // 1. Instructor creates a class (SECURE)
 app.post('/api/create-class', authenticateToken, async (req, res) => {
+    // Only instructors may own classes (the UI hides the button, but the API must refuse too)
+    if (req.user.role !== 'Instructor') return res.status(403).json({ error: 'Only instructors can create classes.' });
+
     const class_name = cleanText(req.body.class_name, MAX_NAME_LENGTH);
     if (!class_name) return res.status(400).json({ error: `Class name must be 1-${MAX_NAME_LENGTH} characters.` });
 
     const instructor_id = req.user.user_id; // Take it from the secure token
-    const join_code = Math.random().toString(36).substring(2, 8).toUpperCase();
 
     try {
-        await pool.execute(
+        const join_code = await withUniqueJoinCode((code) => pool.execute(
             'INSERT INTO Classes (class_name, instructor_id, join_code) VALUES (?, ?, ?)',
-            [class_name, instructor_id, join_code]
-        );
+            [class_name, instructor_id, code]
+        ));
         res.status(201).json({ message: 'Class created!', join_code });
     } catch (err) {
         console.error(err);
         res.status(500).json({ error: 'Database error creating class.' });
+    }
+});
+
+// ==========================================
+// CLASS MANAGEMENT: new join code, roster, removing / leaving
+// ==========================================
+// Replaces the join code (e.g. it was posted publicly). Enrolled students stay enrolled.
+app.post('/api/classes/:classId/join-code', authenticateToken, async (req, res) => {
+    const classId = toId(req.params.classId);
+    if (!classId) return res.status(400).json({ error: 'Invalid class.' });
+    try {
+        if (!(await ownsClass(classId, req.user.user_id))) return res.status(404).json({ error: 'Class not found.' });
+        const join_code = await withUniqueJoinCode((code) =>
+            pool.execute('UPDATE Classes SET join_code = ? WHERE class_id = ?', [code, classId]));
+        res.status(200).json({ message: 'New join code created.', join_code });
+    } catch (error) {
+        console.error('❌ Error regenerating join code:', error);
+        res.status(500).json({ error: 'Failed to create a new join code.' });
+    }
+});
+
+// Enrolled students. Shows who is in the class, never who asked what: questions stay anonymous.
+app.get('/api/classes/:classId/students', authenticateToken, async (req, res) => {
+    const classId = toId(req.params.classId);
+    if (!classId) return res.status(400).json({ error: 'Invalid class.' });
+    try {
+        if (!(await ownsClass(classId, req.user.user_id))) return res.status(404).json({ error: 'Class not found.' });
+        const [students] = await pool.execute(`
+            SELECT u.user_id, u.email, u.full_name
+            FROM Enrollments e JOIN Users u ON u.user_id = e.user_id
+            WHERE e.class_id = ?
+            ORDER BY u.email ASC
+        `, [classId]);
+        res.status(200).json(students);
+    } catch (error) {
+        console.error('❌ Error fetching roster:', error);
+        res.status(500).json({ error: 'Failed to load students.' });
+    }
+});
+
+// Instructor removes a student. Their past questions stay (anonymous); they can rejoin only with the
+// join code, so regenerate it too if they shouldn't come back.
+app.delete('/api/classes/:classId/students/:userId', authenticateToken, async (req, res) => {
+    const classId = toId(req.params.classId);
+    const userId = toId(req.params.userId);
+    if (!classId || !userId) return res.status(400).json({ error: 'Invalid request.' });
+    try {
+        if (!(await ownsClass(classId, req.user.user_id))) return res.status(404).json({ error: 'Class not found.' });
+        const [result] = await pool.execute('DELETE FROM Enrollments WHERE class_id = ? AND user_id = ?', [classId, userId]);
+        if (result.affectedRows === 0) return res.status(404).json({ error: 'That student is not in this class.' });
+        res.status(200).json({ message: 'Student removed.' });
+    } catch (error) {
+        console.error('❌ Error removing student:', error);
+        res.status(500).json({ error: 'Failed to remove student.' });
+    }
+});
+
+// Student leaves a class they joined
+app.delete('/api/classes/:classId/enrollment', authenticateToken, async (req, res) => {
+    const classId = toId(req.params.classId);
+    if (!classId) return res.status(400).json({ error: 'Invalid class.' });
+    try {
+        const [result] = await pool.execute('DELETE FROM Enrollments WHERE class_id = ? AND user_id = ?', [classId, req.user.user_id]);
+        if (result.affectedRows === 0) return res.status(404).json({ error: 'You are not in this class.' });
+        res.status(200).json({ message: 'You left the class.' });
+    } catch (error) {
+        console.error('❌ Error leaving class:', error);
+        res.status(500).json({ error: 'Failed to leave the class.' });
+    }
+});
+
+// ==========================================
+// JOIN LINK + QR CODE
+// ==========================================
+// Short link for projecting: /join/ABC123 -> student dashboard, which joins (after login if needed)
+app.get('/join/:code', (req, res) => {
+    const code = String(req.params.code || '').toUpperCase();
+    if (!/^[A-Z0-9]{4,10}$/.test(code)) return res.redirect(302, '/student-home.html');
+    res.redirect(302, `/student-home.html?join=${code}`);
+});
+
+// The class's join link and a QR code of it (SVG data URL, allowed by the CSP's img-src data:)
+app.get('/api/classes/:classId/join-link', authenticateToken, async (req, res) => {
+    const classId = toId(req.params.classId);
+    if (!classId) return res.status(400).json({ error: 'Invalid class.' });
+    try {
+        const [rows] = await pool.execute(
+            'SELECT join_code FROM Classes WHERE class_id = ? AND instructor_id = ?',
+            [classId, req.user.user_id]
+        );
+        if (rows.length === 0) return res.status(404).json({ error: 'Class not found.' });
+
+        // APP_URL when set; otherwise the address this instructor is using (fine here: the link is
+        // only shown back to the same instructor, unlike emailed links)
+        const base = APP_URL || `${req.protocol}://${req.get('host')}`;
+        const url = `${base}/join/${rows[0].join_code}`;
+        const svg = await QRCode.toString(url, { type: 'svg', margin: 1, errorCorrectionLevel: 'M' });
+        res.status(200).json({
+            url,
+            join_code: rows[0].join_code,
+            qr: `data:image/svg+xml;base64,${Buffer.from(svg).toString('base64')}`
+        });
+    } catch (error) {
+        console.error('❌ Error building join link:', error);
+        res.status(500).json({ error: 'Failed to create the join link.' });
     }
 });
 
@@ -864,6 +1126,12 @@ app.delete('/api/classes/:classId', authenticateToken, async (req, res) => {
 
         // 2. Delete children before parents so foreign keys never block the delete
         await connection.beginTransaction();
+        if (schemaFeatures.polls) {
+            const classPolls = 'SELECT p.poll_id FROM Polls p JOIN Sessions s ON p.session_id = s.session_id WHERE s.class_id = ?';
+            await connection.execute(`DELETE FROM PollVotes WHERE poll_id IN (${classPolls})`, [classId]);
+            await connection.execute(`DELETE FROM PollOptions WHERE poll_id IN (${classPolls})`, [classId]);
+            await connection.execute('DELETE FROM Polls WHERE session_id IN (SELECT session_id FROM Sessions WHERE class_id = ?)', [classId]);
+        }
         const sessionQuestions = 'SELECT q.question_id FROM Questions q JOIN Sessions s ON q.session_id = s.session_id WHERE s.class_id = ?';
         await connection.execute(`DELETE FROM Interactions WHERE question_id IN (${sessionQuestions})`, [classId]);
         await connection.execute(`DELETE FROM Tags WHERE question_id IN (${sessionQuestions})`, [classId]);
@@ -961,7 +1229,9 @@ app.post('/api/sessions/start', authenticateToken, async (req, res) => {
 
         // 2. Create the new active session
         const [result] = await pool.execute(
-            'INSERT INTO Sessions (class_id, session_name, is_active) VALUES (?, ?, TRUE)',
+            schemaFeatures.sessionRuns
+                ? 'INSERT INTO Sessions (class_id, session_name, is_active, started_at) VALUES (?, ?, TRUE, NOW())'
+                : 'INSERT INTO Sessions (class_id, session_name, is_active) VALUES (?, ?, TRUE)',
             [classId, sessionName]
         );
 
@@ -991,6 +1261,7 @@ app.patch('/api/sessions/:id/end', authenticateToken, async (req, res) => {
 
         if (result.affectedRows > 0) {
             io.to(room(sessionId)).emit('sessionEnded');
+            await closeSessionPolls(sessionId);
             res.status(200).json({ message: 'Session ended successfully' });
         } else {
             res.status(403).json({ error: 'Unauthorized or session not found' });
@@ -1184,16 +1455,62 @@ cron.schedule('* * * * *', async () => {
             const isToday = String(session.recurring_days || '').split(',').map(d => d.trim()).includes(currentDay);
 
             if (isToday && dbTime === currentTime) {
-                console.log(`🚀 AUTO-STARTING: ${session.session_name}`);
+                if (schemaFeatures.sessionRuns) {
+                    // Each meeting gets its own session; the schedule row stays an inactive template.
+                    // Skip if this meeting already started (a restart can re-run the same minute).
+                    const [already] = await pool.execute(
+                        `SELECT 1 FROM Sessions
+                         WHERE schedule_id = ? AND (is_active = TRUE OR started_at >= NOW() - INTERVAL 2 MINUTE)
+                         LIMIT 1`,
+                        [session.session_id]
+                    );
+                    if (already.length > 0) continue;
 
-                await pool.execute('UPDATE Sessions SET is_active = TRUE WHERE session_id = ?', [session.session_id]);
+                    // ends_at = today at the schedule's end time on this server's clock (TZ), stored as UTC
+                    const endMatch = String(session.end_time || '').match(/^(\d{2}):(\d{2})/);
+                    let endsAt = null;
+                    if (endMatch) {
+                        endsAt = new Date(now);
+                        endsAt.setHours(Number(endMatch[1]), Number(endMatch[2]), 0, 0);
+                    }
+
+                    console.log(`🚀 AUTO-STARTING: ${session.session_name}`);
+                    await pool.execute(
+                        `INSERT INTO Sessions (class_id, session_name, is_active, schedule_id, started_at, ends_at)
+                         VALUES (?, ?, TRUE, ?, NOW(), ?)`,
+                        [session.class_id, session.session_name, session.session_id, endsAt]
+                    );
+                } else {
+                    console.log(`🚀 AUTO-STARTING: ${session.session_name}`);
+                    await pool.execute('UPDATE Sessions SET is_active = TRUE WHERE session_id = ?', [session.session_id]);
+                }
 
                 // Only this class's instructor and enrolled students are told (see classRoom)
                 io.to(classRoom(session.class_id)).emit('sessionAutoStarted', session.class_id);
             }
         }
 
-        // AUTO-END: close active scheduled sessions once today's end_time has passed.
+        // AUTO-END (per-meeting sessions): close each once its ends_at has passed. ">=" semantics
+        // via "<= NOW()" so a missed tick or a restart (even days later) still closes it.
+        if (schemaFeatures.sessionRuns) {
+            const [dueRuns] = await pool.execute(
+                'SELECT session_id, session_name FROM Sessions WHERE is_active = TRUE AND ends_at IS NOT NULL AND ends_at <= NOW()'
+            );
+            for (const run of dueRuns) {
+                const [result] = await pool.execute(
+                    'UPDATE Sessions SET is_active = FALSE WHERE session_id = ? AND is_active = TRUE',
+                    [run.session_id]
+                );
+                if (result.affectedRows > 0) {
+                    console.log(`🛑 AUTO-ENDING: ${run.session_name}`);
+                    io.to(room(run.session_id)).emit('sessionEnded', { reason: 'scheduled' });
+                    await closeSessionPolls(run.session_id);
+                }
+            }
+        }
+
+        // AUTO-END (schedule rows that were started the old way, before per-meeting sessions):
+        // close active scheduled sessions once today's end_time has passed.
         // end_time is a nullable TIME column; one-off "Start Live" sessions have NULL times
         // and must only be ended manually, so they're excluded here.
         const [activeScheduled] = await pool.execute(
@@ -1218,6 +1535,7 @@ cron.schedule('* * * * *', async () => {
                 if (result.affectedRows > 0) {
                     console.log(`🛑 AUTO-ENDING: ${session.session_name}`);
                     io.to(room(session.session_id)).emit('sessionEnded', { reason: 'scheduled' });
+                    await closeSessionPolls(session.session_id);
                 }
             }
         }
@@ -1233,8 +1551,12 @@ cron.schedule('* * * * *', async () => {
 app.get('/api/instructor/schedules', authenticateToken, async (req, res) => {
     try {
         // Only real recurring schedules: one-off "Start Live" sessions have no days/time and are excluded
+        // "Live now" = the schedule row itself (old databases) or one of its meetings is active
+        const isLive = schemaFeatures.sessionRuns
+            ? `(s.is_active OR EXISTS (SELECT 1 FROM Sessions r WHERE r.schedule_id = s.session_id AND r.is_active = TRUE))`
+            : 's.is_active';
         const [schedules] = await pool.execute(`
-            SELECT s.session_id, s.session_name, s.class_id, s.is_active,
+            SELECT s.session_id, s.session_name, s.class_id, ${isLive} AS is_active,
                    s.start_time, s.end_time, s.recurring_days, c.class_name
             FROM Sessions s
             JOIN Classes c ON s.class_id = c.class_id
@@ -1251,6 +1573,320 @@ app.get('/api/instructor/schedules', authenticateToken, async (req, res) => {
     }
 });
 
+
+// ==========================================
+// LIVE POLLS
+// ==========================================
+// The instructor launches a multiple-choice poll in a live session; enrolled students vote once
+// (changeable while open). Students see results after voting or once the poll closes, so early
+// counts don't sway their answer. One poll is open per session at a time.
+const MAX_POLL_QUESTION_LENGTH = 250;
+const MAX_POLL_OPTION_LENGTH = 100;
+const MAX_POLL_OPTIONS = 6;
+
+const requirePolls = (req, res, next) => schemaFeatures.polls
+    ? next()
+    : res.status(503).json({ error: 'Polls are not set up on this server yet. Ask your administrator to run npm run db:migrate.' });
+
+// Tells a session's room that its polls changed. Votes are coalesced to one event per second
+// per session, so a class voting at once doesn't make every client refetch on every vote.
+const pollEmitTimers = new Map();
+function emitPollsUpdated(sessionId, { immediate = false } = {}) {
+    const key = room(sessionId);
+    const send = () => { pollEmitTimers.delete(key); io.to(key).emit('pollsUpdated', { session_id: Number(sessionId) }); };
+    if (immediate) {
+        clearTimeout(pollEmitTimers.get(key));
+        return send();
+    }
+    if (!pollEmitTimers.has(key)) pollEmitTimers.set(key, setTimeout(send, 1000));
+}
+
+// Closes a session's open polls when the session ends (best effort: never blocks ending it)
+async function closeSessionPolls(sessionId) {
+    if (!schemaFeatures.polls) return;
+    try {
+        const [result] = await pool.execute('UPDATE Polls SET is_open = FALSE WHERE session_id = ? AND is_open = TRUE', [sessionId]);
+        if (result.affectedRows > 0) emitPollsUpdated(sessionId, { immediate: true });
+    } catch (error) {
+        console.error('❌ Error closing polls:', error);
+    }
+}
+
+// The session's class owner, or null if the session doesn't exist
+async function sessionOwner(sessionId) {
+    const [rows] = await pool.execute(
+        'SELECT c.instructor_id, s.is_active FROM Sessions s JOIN Classes c ON s.class_id = c.class_id WHERE s.session_id = ?',
+        [sessionId]
+    );
+    return rows[0] || null;
+}
+
+// A poll with its session's owner, or null
+async function pollWithOwner(pollId) {
+    const [rows] = await pool.execute(`
+        SELECT p.poll_id, p.session_id, p.is_open, s.is_active AS session_active, c.instructor_id
+        FROM Polls p JOIN Sessions s ON p.session_id = s.session_id JOIN Classes c ON s.class_id = c.class_id
+        WHERE p.poll_id = ?
+    `, [pollId]);
+    return rows[0] || null;
+}
+
+app.get('/api/sessions/:sessionId/polls', authenticateToken, requirePolls, async (req, res) => {
+    const sessionId = toId(req.params.sessionId);
+    if (!sessionId) return res.status(400).json({ error: 'Invalid session.' });
+    const viewerId = req.user.user_id;
+
+    try {
+        if (!(await canAccessSession(sessionId, viewerId))) return res.status(403).json({ error: 'You do not have access to this session.' });
+        const owner = await sessionOwner(sessionId);
+        const isInstructor = owner && owner.instructor_id === viewerId;
+
+        const [polls] = await pool.execute(
+            `SELECT poll_id, question, is_open, DATE_FORMAT(created_at, '%Y-%m-%dT%H:%i:%sZ') AS created_at
+             FROM Polls WHERE session_id = ? ORDER BY poll_id DESC`,
+            [sessionId]
+        );
+        if (polls.length === 0) return res.status(200).json([]);
+
+        const ids = polls.map(p => p.poll_id);
+        // query (not execute) so the id list expands into IN (...)
+        const [options] = await pool.query(`
+            SELECT o.option_id, o.poll_id, o.label, COUNT(v.vote_id) AS votes
+            FROM PollOptions o LEFT JOIN PollVotes v ON v.option_id = o.option_id
+            WHERE o.poll_id IN (?)
+            GROUP BY o.option_id
+            ORDER BY o.poll_id, o.position
+        `, [ids]);
+        const [myVotes] = await pool.query('SELECT poll_id, option_id FROM PollVotes WHERE user_id = ? AND poll_id IN (?)', [viewerId, ids]);
+        const myVote = new Map(myVotes.map(v => [v.poll_id, v.option_id]));
+
+        res.status(200).json(polls.map(p => {
+            const pollOptions = options.filter(o => o.poll_id === p.poll_id);
+            const myOptionId = myVote.get(p.poll_id) || null;
+            const resultsVisible = Boolean(isInstructor || !p.is_open || myOptionId);
+            const total = pollOptions.reduce((sum, o) => sum + Number(o.votes), 0);
+            return {
+                poll_id: p.poll_id,
+                question: p.question,
+                is_open: Boolean(p.is_open),
+                created_at: p.created_at,
+                my_option_id: myOptionId,
+                results_visible: resultsVisible,
+                total_votes: resultsVisible ? total : null,
+                options: pollOptions.map(o => ({
+                    option_id: o.option_id,
+                    label: o.label,
+                    votes: resultsVisible ? Number(o.votes) : null
+                }))
+            };
+        }));
+    } catch (error) {
+        console.error('❌ Error fetching polls:', error);
+        res.status(500).json({ error: 'Failed to load polls.' });
+    }
+});
+
+app.post('/api/sessions/:sessionId/polls', authenticateToken, requirePolls, async (req, res) => {
+    const sessionId = toId(req.params.sessionId);
+    if (!sessionId) return res.status(400).json({ error: 'Invalid session.' });
+
+    const question = cleanText(req.body.question, MAX_POLL_QUESTION_LENGTH);
+    if (!question) return res.status(400).json({ error: `The poll question must be 1-${MAX_POLL_QUESTION_LENGTH} characters.` });
+    const rawOptions = Array.isArray(req.body.options) ? req.body.options : [];
+    const labels = rawOptions.map(o => cleanText(o, MAX_POLL_OPTION_LENGTH));
+    if (labels.some(l => !l)) return res.status(400).json({ error: `Each choice must be 1-${MAX_POLL_OPTION_LENGTH} characters.` });
+    if (labels.length < 2 || labels.length > MAX_POLL_OPTIONS) {
+        return res.status(400).json({ error: `A poll needs 2-${MAX_POLL_OPTIONS} choices.` });
+    }
+    if (new Set(labels.map(l => l.toLowerCase())).size !== labels.length) {
+        return res.status(400).json({ error: 'Each choice must be different.' });
+    }
+
+    let connection;
+    try {
+        const owner = await sessionOwner(sessionId);
+        if (!owner || owner.instructor_id !== req.user.user_id) return res.status(404).json({ error: 'Session not found.' });
+        if (!owner.is_active) return res.status(400).json({ error: 'Start the session before launching a poll.' });
+
+        connection = await pool.getConnection();
+        await connection.beginTransaction();
+        // One open poll at a time: launching a new one closes the previous
+        await connection.execute('UPDATE Polls SET is_open = FALSE WHERE session_id = ? AND is_open = TRUE', [sessionId]);
+        const [poll] = await connection.execute('INSERT INTO Polls (session_id, question) VALUES (?, ?)', [sessionId, question]);
+        for (const [position, label] of labels.entries()) {
+            await connection.execute('INSERT INTO PollOptions (poll_id, label, position) VALUES (?, ?, ?)', [poll.insertId, label, position]);
+        }
+        await connection.commit();
+
+        emitPollsUpdated(sessionId, { immediate: true });
+        res.status(201).json({ message: 'Poll launched!', poll_id: poll.insertId });
+    } catch (error) {
+        if (connection) await connection.rollback().catch(() => { });
+        console.error('❌ Error creating poll:', error);
+        res.status(500).json({ error: 'Failed to launch the poll.' });
+    } finally {
+        if (connection) connection.release();
+    }
+});
+
+app.post('/api/polls/:pollId/vote', authenticateToken, requirePolls, upvoteLimiter, async (req, res) => {
+    const pollId = toId(req.params.pollId);
+    const optionId = toId(req.body.option_id);
+    if (!pollId || !optionId) return res.status(400).json({ error: 'Invalid vote.' });
+
+    try {
+        const poll = await pollWithOwner(pollId);
+        if (!poll || !(await canAccessSession(poll.session_id, req.user.user_id))) {
+            return res.status(404).json({ error: 'Poll not found.' });
+        }
+        if (poll.instructor_id === req.user.user_id) return res.status(403).json({ error: "Instructors can't vote in their own polls." });
+        if (!poll.is_open || !poll.session_active) return res.status(400).json({ error: 'This poll is closed.' });
+
+        const [option] = await pool.execute('SELECT 1 FROM PollOptions WHERE option_id = ? AND poll_id = ?', [optionId, pollId]);
+        if (option.length === 0) return res.status(400).json({ error: 'Invalid choice.' });
+
+        // One vote per student per poll; voting again changes it
+        await pool.execute(
+            `INSERT INTO PollVotes (poll_id, option_id, user_id) VALUES (?, ?, ?)
+             ON DUPLICATE KEY UPDATE option_id = VALUES(option_id)`,
+            [pollId, optionId, req.user.user_id]
+        );
+        emitPollsUpdated(poll.session_id);
+        res.status(200).json({ message: 'Vote recorded.' });
+    } catch (error) {
+        console.error('❌ Error voting:', error);
+        res.status(500).json({ error: 'Failed to record your vote.' });
+    }
+});
+
+app.patch('/api/polls/:pollId/close', authenticateToken, requirePolls, async (req, res) => {
+    const pollId = toId(req.params.pollId);
+    if (!pollId) return res.status(400).json({ error: 'Invalid poll.' });
+    try {
+        const poll = await pollWithOwner(pollId);
+        if (!poll || poll.instructor_id !== req.user.user_id) return res.status(404).json({ error: 'Poll not found.' });
+        await pool.execute('UPDATE Polls SET is_open = FALSE WHERE poll_id = ?', [pollId]);
+        emitPollsUpdated(poll.session_id, { immediate: true });
+        res.status(200).json({ message: 'Poll closed.' });
+    } catch (error) {
+        console.error('❌ Error closing poll:', error);
+        res.status(500).json({ error: 'Failed to close the poll.' });
+    }
+});
+
+app.delete('/api/polls/:pollId', authenticateToken, requirePolls, async (req, res) => {
+    const pollId = toId(req.params.pollId);
+    if (!pollId) return res.status(400).json({ error: 'Invalid poll.' });
+
+    let connection;
+    try {
+        const poll = await pollWithOwner(pollId);
+        if (!poll || poll.instructor_id !== req.user.user_id) return res.status(404).json({ error: 'Poll not found.' });
+        connection = await pool.getConnection();
+        await connection.beginTransaction();
+        await connection.execute('DELETE FROM PollVotes WHERE poll_id = ?', [pollId]);
+        await connection.execute('DELETE FROM PollOptions WHERE poll_id = ?', [pollId]);
+        await connection.execute('DELETE FROM Polls WHERE poll_id = ?', [pollId]);
+        await connection.commit();
+        emitPollsUpdated(poll.session_id, { immediate: true });
+        res.status(200).json({ message: 'Poll deleted.' });
+    } catch (error) {
+        if (connection) await connection.rollback().catch(() => { });
+        console.error('❌ Error deleting poll:', error);
+        res.status(500).json({ error: 'Failed to delete the poll.' });
+    } finally {
+        if (connection) connection.release();
+    }
+});
+
+// ==========================================
+// API ROUTE: Edit a Recurring Schedule
+// ==========================================
+// Changes apply from the next meeting on; a meeting that is live now keeps its original end time.
+app.patch('/api/schedules/:id', authenticateToken, async (req, res) => {
+    const scheduleId = toId(req.params.id);
+    if (!scheduleId) return res.status(400).json({ error: 'Invalid schedule.' });
+    const schedule = parseSchedule(req.body);
+    if (schedule.error) return res.status(400).json({ error: schedule.error });
+
+    try {
+        const [result] = await pool.execute(`
+            UPDATE Sessions s JOIN Classes c ON s.class_id = c.class_id
+            SET s.session_name = ?, s.start_time = ?, s.end_time = ?, s.recurring_days = ?
+            WHERE s.session_id = ? AND c.instructor_id = ?
+              AND s.start_time IS NOT NULL AND s.recurring_days IS NOT NULL AND s.recurring_days <> ''
+        `, [schedule.sessionName, schedule.startTime, schedule.endTime, schedule.orderedDays, scheduleId, req.user.user_id]);
+        if (result.affectedRows === 0) return res.status(404).json({ error: 'Schedule not found.' });
+        res.status(200).json({ message: 'Schedule updated.' });
+    } catch (error) {
+        console.error('❌ Error editing schedule:', error);
+        res.status(500).json({ error: 'Failed to update schedule.' });
+    }
+});
+
+// ==========================================
+// API ROUTE: Delete a Recurring Schedule
+// ==========================================
+// Stops the schedule from starting again. Past meetings and their questions are always kept:
+// they stay in the class's Past Sessions. A schedule row that holds questions itself (meetings
+// from before per-meeting sessions existed) is turned into a plain past session instead of deleted.
+// A meeting that is live right now keeps running until its end time or until it is ended.
+app.delete('/api/schedules/:id', authenticateToken, async (req, res) => {
+    const scheduleId = toId(req.params.id);
+    if (!scheduleId) return res.status(400).json({ error: 'Invalid schedule.' });
+
+    let connection;
+    try {
+        connection = await pool.getConnection();
+        await connection.beginTransaction();
+
+        // FOR UPDATE: two deletes of the same schedule can't interleave. (If the scheduler starts this
+        // schedule in the same instant, that one meeting still runs and auto-ends at its ends_at.)
+        const [rows] = await connection.execute(`
+            SELECT s.session_id, s.is_active,
+                   (SELECT COUNT(*) FROM Questions q WHERE q.session_id = s.session_id) AS question_count
+            FROM Sessions s
+            JOIN Classes c ON s.class_id = c.class_id
+            WHERE s.session_id = ? AND c.instructor_id = ?
+              AND s.start_time IS NOT NULL AND s.recurring_days IS NOT NULL AND s.recurring_days <> ''
+            FOR UPDATE
+        `, [scheduleId, req.user.user_id]);
+        if (rows.length === 0) {
+            await connection.rollback();
+            return res.status(404).json({ error: 'Schedule not found.' });
+        }
+        const schedule = rows[0];
+        const keptAsPastSession = Number(schedule.question_count) > 0;
+
+        if (schemaFeatures.sessionRuns) {
+            // Detach past meetings so they read as ordinary past sessions
+            await connection.execute('UPDATE Sessions SET schedule_id = NULL WHERE schedule_id = ?', [scheduleId]);
+        }
+        if (keptAsPastSession) {
+            await connection.execute(
+                'UPDATE Sessions SET start_time = NULL, end_time = NULL, recurring_days = NULL, is_active = FALSE WHERE session_id = ?',
+                [scheduleId]
+            );
+        } else {
+            await connection.execute('DELETE FROM Sessions WHERE session_id = ?', [scheduleId]);
+        }
+        await connection.commit();
+
+        // Old-style schedule rows are themselves the live session: it can no longer auto-end, so close it
+        if (schedule.is_active) {
+            io.to(room(scheduleId)).emit('sessionEnded', { reason: 'schedule-deleted' });
+            await closeSessionPolls(scheduleId);
+        }
+
+        res.status(200).json({ message: 'Schedule deleted.', kept_as_past_session: keptAsPastSession });
+    } catch (error) {
+        if (connection) await connection.rollback().catch(() => { });
+        console.error('❌ Error deleting schedule:', error);
+        res.status(500).json({ error: 'Failed to delete schedule.' });
+    } finally {
+        if (connection) connection.release();
+    }
+});
 
 // ==========================================
 // HEALTH CHECK (set as the health check path on Render/Railway)

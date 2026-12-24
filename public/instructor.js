@@ -21,6 +21,10 @@ const ICONS = {
     pin: '<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="17" x2="12" y2="22"/><path d="M5 17h14v-1.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.6V6a3 3 0 0 0-6 0v4.6a2 2 0 0 1-1.11 1.95l-1.78.9A2 2 0 0 0 5 15.24Z"/></svg>',
     up: '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m18 15-6-6-6 6"/></svg>',
     check: '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>',
+    qr: '<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="5" height="5" x="3" y="3" rx="1"/><rect width="5" height="5" x="16" y="3" rx="1"/><rect width="5" height="5" x="3" y="16" rx="1"/><path d="M21 16h-3a2 2 0 0 0-2 2v3"/><path d="M21 21v.01"/><path d="M12 7v3a2 2 0 0 1-2 2H7"/><path d="M3 12h.01"/><path d="M12 3h.01"/><path d="M12 16v.01"/><path d="M16 12h1"/><path d="M21 12v.01"/><path d="M12 21v-1"/></svg>',
+    edit: '<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>',
+    copy: '<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>',
+    trash: '<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>',
     mic: '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="22"/></svg>'
 };
 
@@ -144,6 +148,82 @@ function emptyStateHTML(icon, title, text, extra = '') {
         </div>`;
 }
 
+// Header line: "Join Code: ABC123 [Copy] [Share]". Also re-rendered after a new code is created.
+let currentJoinCode = '';
+function renderJoinCode(joinCode) {
+    currentJoinCode = joinCode;
+    const code = document.getElementById('class-join-code');
+    code.innerHTML = `Join Code: <span class="join-code-value"></span>
+        <button type="button" class="copy-code-btn" data-copy-code aria-label="Copy join code">${ICONS.copy} Copy</button>
+        <button type="button" class="copy-code-btn" data-share aria-label="Show join link and QR code">${ICONS.qr} Share / QR</button>`;
+    code.querySelector('.join-code-value').textContent = joinCode;
+    code.querySelector('[data-copy-code]').addEventListener('click', (event) => copyJoinCode(currentJoinCode, event.currentTarget));
+    code.querySelector('[data-share]').addEventListener('click', openShareModal);
+}
+
+// ==========================================
+// SHARE MODAL: join link, QR code, new join code
+// ==========================================
+async function openShareModal() {
+    const modal = document.getElementById('share-modal');
+    const qr = document.getElementById('share-qr');
+    qr.removeAttribute('src');
+    document.getElementById('share-code').textContent = currentJoinCode;
+    document.getElementById('share-link').value = 'Loading…';
+    modal.style.display = 'flex';
+
+    const result = await api(`/api/classes/${encodeURIComponent(classId)}/join-link`);
+    if (!result.ok || !result.data) {
+        modal.style.display = 'none';
+        return showToast(errorMessage(result, "Couldn't create the join link."), 'error');
+    }
+    qr.src = result.data.qr; // data:image/svg+xml, allowed by the CSP's img-src
+    document.getElementById('share-link').value = result.data.url;
+    document.getElementById('share-code').textContent = result.data.join_code;
+}
+
+function closeShareModal() {
+    document.getElementById('share-modal').style.display = 'none';
+}
+
+async function copyShareLink(event) {
+    const link = document.getElementById('share-link').value;
+    if (!/^https?:\/\//.test(link)) return;
+    const button = event.currentTarget;
+    if (!(await copyToClipboard(link))) return showToast("Couldn't copy the link.", 'error');
+    showToast('Join link copied!', 'success');
+    button.textContent = 'Copied';
+    setTimeout(() => { button.textContent = 'Copy link'; }, 1500);
+}
+
+function confirmRegenerateCode() {
+    showConfirmModal(
+        `Replace join code ${currentJoinCode}? The old code and link stop working right away. Students already in the class stay in it.`,
+        regenerateJoinCode,
+        'Get new code'
+    );
+}
+
+async function regenerateJoinCode() {
+    const result = await api(`/api/classes/${encodeURIComponent(classId)}/join-code`, { method: 'POST' });
+    if (!result.ok || !result.data) return showToast(errorMessage(result, "Couldn't create a new join code."), 'error');
+    renderJoinCode(result.data.join_code);
+    showToast(`New join code: ${result.data.join_code}`, 'success');
+    if (document.getElementById('share-modal').style.display === 'flex') openShareModal(); // Refresh the QR
+}
+
+async function copyJoinCode(code, button) {
+    if (!(await copyToClipboard(code))) return showToast(`Couldn't copy. The join code is ${code}.`, 'error');
+    showToast(`Join code ${code} copied!`, 'success');
+    // Brief "Copied" state on the button itself
+    button.classList.add('copied');
+    button.lastChild.textContent = ' Copied';
+    setTimeout(() => {
+        button.classList.remove('copied');
+        button.lastChild.textContent = ' Copy';
+    }, 1500);
+}
+
 function setBusy(button, busy) {
     if (button) button.disabled = busy;
 }
@@ -176,11 +256,65 @@ document.addEventListener('DOMContentLoaded', async () => {
     document.getElementById('end-session-btn').addEventListener('click', endSession);
     document.getElementById('clear-filter-btn').addEventListener('click', clearTagFilter);
     document.getElementById('questions-container').addEventListener('click', handleFeedClick);
+    document.getElementById('session-history-container').addEventListener('click', (event) => {
+        const button = event.target.closest('[data-export-id]');
+        if (button) downloadSessionCsv(button.dataset.exportId, button);
+    });
+    document.getElementById('schedules-container').addEventListener('click', (event) => {
+        const editButton = event.target.closest('[data-edit-schedule]');
+        if (editButton) return openEditSchedule(editButton.dataset.editSchedule);
+        const button = event.target.closest('[data-delete-schedule]');
+        if (button) confirmDeleteSchedule(button);
+    });
+    document.getElementById('confirm-cancel-btn').addEventListener('click', hideConfirmModal);
+
+    // Share / QR modal
+    document.getElementById('close-share-btn').addEventListener('click', closeShareModal);
+    document.getElementById('copy-link-btn').addEventListener('click', copyShareLink);
+    document.getElementById('regenerate-code-btn').addEventListener('click', confirmRegenerateCode);
+
+    // Roster
+    document.getElementById('roster-container').addEventListener('click', (event) => {
+        const button = event.target.closest('[data-remove-student]');
+        if (button) confirmRemoveStudent(button);
+    });
+
+    // Edit schedule modal
+    document.getElementById('edit-schedule-form').addEventListener('submit', saveSchedule);
+    document.getElementById('cancel-edit-schedule-btn').addEventListener('click', closeEditSchedule);
+    document.querySelectorAll('#edit-schedule-days .tag-toggle').forEach(btn => {
+        btn.addEventListener('click', () => btn.setAttribute('aria-pressed', String(btn.classList.toggle('selected'))));
+    });
+
+    // Polls
+    document.getElementById('poll-form').addEventListener('submit', launchPoll);
+    document.getElementById('add-poll-option-btn').addEventListener('click', () => {
+        addPollOptionInput();
+        document.querySelector('#poll-option-inputs .poll-option-input:last-child input').focus();
+    });
+    document.getElementById('poll-option-inputs').addEventListener('click', (event) => {
+        const button = event.target.closest('[data-remove-option]');
+        if (!button) return;
+        button.closest('.poll-option-input').remove();
+        syncPollOptionInputs();
+    });
+    document.getElementById('instructor-polls-container').addEventListener('click', handlePollAction);
+    resetPollForm();
+
+    // Escape closes whichever dialog is open
+    document.addEventListener('keydown', (event) => {
+        if (event.key !== 'Escape') return;
+        hideConfirmModal();
+        closeShareModal();
+        closeEditSchedule();
+    });
     initNotificationSettings();
 
     showFeedSkeleton();
     loadClassDetails();
     loadSchedules();
+    loadSessionHistory();
+    loadRoster();
     await recoverActiveSession();
     if (!activeSessionId) renderStartPrompt();
 });
@@ -192,7 +326,7 @@ async function loadClassDetails() {
 
     if (result.ok && result.data) {
         title.textContent = result.data.class_name;
-        code.textContent = `Join Code: ${result.data.join_code}`;
+        renderJoinCode(result.data.join_code);
     } else {
         title.textContent = result.status === 404 ? 'Class not found' : 'Class unavailable';
         code.textContent = '';
@@ -208,6 +342,7 @@ function showActiveSessionUI(sessionName) {
     document.getElementById('active-session-panel').hidden = false;
     document.getElementById('current-session-name').textContent = sessionName;
     setExportSession(activeSessionId);
+    loadInstructorPolls(); // Shows the Live Polls panel
 }
 
 // ==========================================
@@ -232,15 +367,19 @@ function filenameFromDisposition(header, fallback) {
     return plain ? plain[1] : fallback;
 }
 
-async function exportSessionCsv() {
+// Feed header button: exports the current (or just-ended) session
+function exportSessionCsv() {
     if (!exportSessionId) return showToast('Start a session before exporting questions.', 'info');
+    return downloadSessionCsv(exportSessionId, document.getElementById('export-csv-btn'));
+}
 
-    const button = document.getElementById('export-csv-btn');
+// Shared by the feed header button and the Past Sessions list
+async function downloadSessionCsv(sessionId, button) {
     setBusy(button, true);
     startLoader();
     try {
         // Not using api(): that helper parses JSON, and this response is a file
-        const response = await fetch(`/api/sessions/${encodeURIComponent(exportSessionId)}/export`, {
+        const response = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/export`, {
             headers: { 'Authorization': `Bearer ${localStorage.getItem('token')}` }
         });
 
@@ -256,7 +395,7 @@ async function exportSessionCsv() {
         const blob = await response.blob();
         const filename = filenameFromDisposition(
             response.headers.get('Content-Disposition'),
-            `session-${exportSessionId}-questions.csv`
+            `session-${sessionId}-questions.csv`
         );
 
         // Trigger the browser download, then free the object URL
@@ -324,6 +463,7 @@ async function startSession() {
         showFeedSkeleton();
         showToast('Live session started!', 'success');
         fetchQuestions();
+        loadSessionHistory();
     } finally {
         setBusy(button, false);
         stopLoader();
@@ -357,6 +497,8 @@ function resetToEndedState() {
     showStartSessionUI();
     renderStartPrompt();
     loadSchedules(); // An auto-started schedule returns to "upcoming"
+    loadSessionHistory(); // Final question counts for the session that just ended
+    loadInstructorPolls(); // No session: hides the Live Polls panel
 }
 
 // ==========================================
@@ -410,25 +552,44 @@ async function fetchQuestions() {
     }
 
     feedHasLoaded = true;
-    let questions = result.data;
+    // Answered questions go in a collapsible section (with Reopen) instead of disappearing
+    const answered = result.data.filter(q => q.status === 'Answered');
+    let questions = result.data.filter(q => q.status !== 'Answered');
     if (currentTagFilter) {
         questions = questions.filter(q => q.tags && q.tags.split(',').includes(currentTagFilter));
     }
 
+    const answeredHTML = answered.length > 0
+        ? `<details class="answered-section" ${answeredOpen ? 'open' : ''}>
+                <summary>Answered (${answered.length})</summary>
+                ${answered.map(renderQuestionCard).join('')}
+            </details>`
+        : '';
+
     if (questions.length === 0) {
-        container.innerHTML = currentTagFilter
+        container.innerHTML = (currentTagFilter
             ? emptyStateHTML(ICONS.board, 'No matching questions', `No open questions are tagged "${currentTagFilter}".`)
-            : emptyStateHTML(ICONS.board, 'Waiting for questions...', 'Questions will appear here as soon as students submit them.');
+            : emptyStateHTML(ICONS.board, answered.length > 0 ? 'All caught up' : 'Waiting for questions...',
+                answered.length > 0 ? 'Every question so far has been answered.' : 'Questions will appear here as soon as students submit them.'))
+            + answeredHTML;
         return;
     }
 
-    container.innerHTML = questions.map(renderQuestionCard).join('');
+    container.innerHTML = questions.map(renderQuestionCard).join('') + answeredHTML;
 }
+
+// Remembers whether the Answered section is expanded across live re-renders
+// ("toggle" doesn't bubble, so listen in the capture phase)
+let answeredOpen = false;
+document.addEventListener('toggle', (event) => {
+    if (event.target.classList && event.target.classList.contains('answered-section')) answeredOpen = event.target.open;
+}, true);
 
 function renderQuestionCard(q) {
     const id = Number(q.question_id);
     const isLive = q.status === 'Displayed';
     const tags = q.tags ? q.tags.split(',') : [];
+    if (q.status === 'Answered') return renderAnsweredCard(q, id, tags);
 
     const tagsHTML = tags.map(tag => {
         const safe = escapeHTML(tag);
@@ -462,6 +623,30 @@ function renderQuestionCard(q) {
                 <button type="button" class="action-btn" data-action="pin" data-id="${id}">
                     ${ICONS.pin} ${q.is_pinned ? 'Unpin' : 'Pin'}
                 </button>
+                <button type="button" class="action-btn action-btn-danger" data-action="remove" data-id="${id}"
+                    title="Hide this question from everyone">
+                    ${ICONS.trash} Remove
+                </button>
+            </div>
+        </div>`;
+}
+
+function renderAnsweredCard(q, id, tags) {
+    const tagsHTML = tags.map(tag => `<span class="tag-badge" data-tag="${escapeHTML(tag)}">${escapeHTML(tag)}</span>`).join(' ');
+    return `
+        <div class="question-card is-answered">
+            <div class="question-header">
+                <div class="question-meta">
+                    ${getAvatar(id)}
+                    <span class="question-time">${escapeHTML(timeAgo(q.timestamp))}</span>
+                    <span class="upvote-pill" title="Upvotes">${ICONS.up} ${Number(q.upvotes) || 0}</span>
+                </div>
+                <div class="question-tags">${tagsHTML}</div>
+            </div>
+            <div class="question-content">${escapeHTML(q.content)}</div>
+            <div class="question-actions">
+                <button type="button" class="action-btn" data-action="live" data-id="${id}" data-status="Pending"
+                    title="Move it back to the open questions">Reopen</button>
             </div>
         </div>`;
 }
@@ -478,10 +663,19 @@ async function handleFeedClick(event) {
     const routes = {
         answer: { url: `/api/questions/${id}/answer`, success: 'Question marked answered!' },
         live: { url: `/api/questions/${id}/live`, body: { status } },
-        pin: { url: `/api/questions/${id}/pin` }
+        pin: { url: `/api/questions/${id}/pin` },
+        remove: { url: `/api/questions/${id}/remove`, success: 'Question removed.' }
     };
     const route = routes[action];
     if (!route) return;
+
+    if (action === 'remove' && !button.dataset.confirmed) {
+        return showConfirmModal(
+            "Remove this question? It disappears from every student's feed. It stays in the CSV export, marked Removed.",
+            () => { button.dataset.confirmed = '1'; handleFeedClick({ target: button }); },
+            'Remove'
+        );
+    }
 
     setBusy(button, true);
     const result = await api(route.url, { method: 'PATCH', body: route.body });
@@ -512,6 +706,8 @@ async function loadSchedules() {
 
     // Server already excludes one-off live sessions; guard anyway in case of old rows
     const schedules = result.data.filter(s => s.recurring_days && s.start_time);
+    loadedSchedules.clear();
+    schedules.forEach(s => loadedSchedules.set(Number(s.session_id), s));
 
     if (schedules.length === 0) {
         container.innerHTML = '<div class="empty-state compact"><p>No recurring sessions yet. Pick days and times, then click Schedule.</p></div>';
@@ -527,10 +723,120 @@ async function loadSchedules() {
             <li class="schedule-item">
                 <div class="schedule-item-title">
                     <span>${escapeHTML(s.session_name)}</span>
-                    ${s.is_active ? '<span class="schedule-live-tag">Live now</span>' : ''}
+                    <span class="schedule-item-actions">
+                        ${s.is_active ? '<span class="schedule-live-tag">Live now</span>' : ''}
+                        <button type="button" class="schedule-delete-btn" data-edit-schedule="${Number(s.session_id)}"
+                            aria-label="Edit schedule ${escapeHTML(s.session_name)}" title="Edit schedule">${ICONS.edit}</button>
+                        <button type="button" class="schedule-delete-btn" data-delete-schedule="${Number(s.session_id)}"
+                            data-name="${escapeHTML(s.session_name)}"
+                            aria-label="Delete schedule ${escapeHTML(s.session_name)}" title="Delete schedule">${ICONS.trash}</button>
+                    </span>
                 </div>
                 <div class="schedule-item-class">${escapeHTML(s.class_name)}</div>
                 <div class="schedule-item-meta">${escapeHTML([daysText, timeText].filter(Boolean).join(' • '))}</div>
+            </li>`;
+    }).join('')}</ul>`;
+}
+
+function confirmDeleteSchedule(button) {
+    const name = button.dataset.name || 'this schedule';
+    showConfirmModal(
+        `Delete the recurring schedule "${name}"? It won't start again. Past meetings and their questions stay under Past Sessions.`,
+        () => deleteSchedule(button.dataset.deleteSchedule, button)
+    );
+}
+
+async function deleteSchedule(scheduleId, button) {
+    setBusy(button, true);
+    startLoader();
+    try {
+        const result = await api(`/api/schedules/${encodeURIComponent(scheduleId)}`, { method: 'DELETE' });
+        if (!result.ok) return showToast(errorMessage(result, 'Failed to delete schedule.'), 'error');
+        showToast('Schedule deleted.', 'success');
+        loadSchedules();
+        loadSessionHistory();
+    } finally {
+        setBusy(button, false);
+        stopLoader();
+    }
+}
+
+// Same confirm dialog as the dashboard's class delete (instructor-home.js)
+function showConfirmModal(message, onConfirm, yesLabel = 'Yes, Delete') {
+    document.getElementById('confirm-message').textContent = message;
+    document.getElementById('confirm-yes-btn').textContent = yesLabel;
+    document.getElementById('confirm-modal').style.display = 'flex';
+    document.getElementById('confirm-yes-btn').onclick = () => {
+        hideConfirmModal();
+        onConfirm();
+    };
+}
+
+function hideConfirmModal() {
+    document.getElementById('confirm-modal').style.display = 'none';
+}
+
+// ==========================================
+// PAST SESSIONS SIDEBAR
+// ==========================================
+function formatDate(iso) {
+    const date = new Date(iso);
+    return isNaN(date) ? '' : date.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+}
+
+// Dated by when it went live. Older sessions have no started_at, so they're dated by their
+// questions; a schedule from before per-meeting sessions holds every meeting, so it can span dates.
+function sessionDateText(s) {
+    if (s.started_at) return formatDate(s.started_at);
+    if (!s.first_question_at) return '';
+    const first = formatDate(s.first_question_at);
+    const last = formatDate(s.last_question_at);
+    return first === last ? first : `${first} – ${last}`;
+}
+
+async function loadSessionHistory() {
+    const container = document.getElementById('session-history-container');
+    if (!container.querySelector('.schedule-list')) {
+        container.innerHTML = '<div class="skeleton-box skeleton-line"></div>'.repeat(2);
+    }
+
+    const result = await api(`/api/classes/${encodeURIComponent(classId)}/sessions`);
+    if (!result.ok || !Array.isArray(result.data)) {
+        container.innerHTML = `
+            <div class="inline-error">
+                <p>${escapeHTML(errorMessage(result, "Couldn't load past sessions."))}</p>
+                <button type="button" class="action-btn" id="retry-history">Retry</button>
+            </div>`;
+        document.getElementById('retry-history').addEventListener('click', loadSessionHistory);
+        return;
+    }
+
+    if (result.data.length === 0) {
+        container.innerHTML = '<div class="empty-state compact"><p>No sessions yet. Sessions you run will be listed here.</p></div>';
+        return;
+    }
+
+    container.innerHTML = `<ul class="schedule-list">${result.data.map(s => {
+        const count = s.question_count;
+        const stats = count === 0
+            ? 'No questions'
+            : `${count} question${count === 1 ? '' : 's'} · ${s.answered_count} answered`;
+        const meta = [sessionDateText(s), s.recurring_days ? `Recurring (${formatDays(s.recurring_days)})` : '']
+            .filter(Boolean).join(' • ');
+        return `
+            <li class="schedule-item history-item">
+                <div class="schedule-item-title">
+                    <span>${escapeHTML(s.session_name)}</span>
+                    ${s.is_active ? '<span class="schedule-live-tag">Live now</span>' : ''}
+                </div>
+                ${meta ? `<div class="schedule-item-class">${escapeHTML(meta)}</div>` : ''}
+                <div class="history-item-footer">
+                    <span class="schedule-item-meta">${escapeHTML(stats)}</span>
+                    ${count > 0
+                        ? `<button type="button" class="action-btn btn-compact" data-export-id="${Number(s.session_id)}"
+                               aria-label="Download CSV for ${escapeHTML(s.session_name)}">CSV</button>`
+                        : ''}
+                </div>
             </li>`;
     }).join('')}</ul>`;
 }
@@ -579,6 +885,213 @@ async function scheduleSession() {
     } finally {
         setBusy(button, false);
         stopLoader();
+    }
+}
+
+// ==========================================
+// STUDENTS (ROSTER)
+// ==========================================
+async function loadRoster() {
+    const container = document.getElementById('roster-container');
+    const count = document.getElementById('roster-count');
+    const result = await api(`/api/classes/${encodeURIComponent(classId)}/students`);
+    if (!result.ok || !Array.isArray(result.data)) {
+        container.innerHTML = `
+            <div class="inline-error">
+                <p>${escapeHTML(errorMessage(result, "Couldn't load students."))}</p>
+                <button type="button" class="action-btn" id="retry-roster">Retry</button>
+            </div>`;
+        document.getElementById('retry-roster').addEventListener('click', loadRoster);
+        return;
+    }
+
+    count.textContent = `(${result.data.length})`;
+    if (result.data.length === 0) {
+        container.innerHTML = '<div class="empty-state compact"><p>No students yet. Share the join code or QR code.</p></div>';
+        return;
+    }
+    container.innerHTML = `<ul class="roster-list">${result.data.map(s => {
+        const name = s.full_name ? `${s.full_name} (${s.email})` : s.email;
+        return `
+            <li class="roster-item">
+                <span class="roster-name">${escapeHTML(name)}</span>
+                <button type="button" class="schedule-delete-btn" data-remove-student="${Number(s.user_id)}"
+                    data-name="${escapeHTML(name)}" aria-label="Remove ${escapeHTML(name)} from the class"
+                    title="Remove from class">${ICONS.trash}</button>
+            </li>`;
+    }).join('')}</ul>`;
+}
+
+function confirmRemoveStudent(button) {
+    showConfirmModal(
+        `Remove ${button.dataset.name} from this class? They can rejoin with the join code, so get a new code too if they shouldn't come back. Their past questions stay, still anonymous.`,
+        async () => {
+            const result = await api(
+                `/api/classes/${encodeURIComponent(classId)}/students/${encodeURIComponent(button.dataset.removeStudent)}`,
+                { method: 'DELETE' }
+            );
+            if (!result.ok) return showToast(errorMessage(result, "Couldn't remove the student."), 'error');
+            showToast('Student removed.', 'success');
+            loadRoster();
+        },
+        'Remove'
+    );
+}
+
+// ==========================================
+// EDIT SCHEDULE MODAL
+// ==========================================
+const loadedSchedules = new Map(); // session_id -> schedule, filled by loadSchedules()
+let editingScheduleId = null;
+
+function openEditSchedule(scheduleId) {
+    const s = loadedSchedules.get(Number(scheduleId));
+    if (!s) return;
+    editingScheduleId = s.session_id;
+    document.getElementById('edit-schedule-name').value = s.session_name;
+    document.getElementById('edit-schedule-start').value = String(s.start_time || '').slice(0, 5);
+    document.getElementById('edit-schedule-end').value = String(s.end_time || '').slice(0, 5);
+    const days = String(s.recurring_days || '').split(',');
+    document.querySelectorAll('#edit-schedule-days .tag-toggle').forEach(btn => {
+        const on = days.includes(btn.dataset.value);
+        btn.classList.toggle('selected', on);
+        btn.setAttribute('aria-pressed', String(on));
+    });
+    document.getElementById('edit-schedule-modal').style.display = 'flex';
+    document.getElementById('edit-schedule-name').focus();
+}
+
+function closeEditSchedule() {
+    editingScheduleId = null;
+    document.getElementById('edit-schedule-modal').style.display = 'none';
+}
+
+async function saveSchedule(event) {
+    event.preventDefault();
+    if (!editingScheduleId) return;
+    const days = [...document.querySelectorAll('#edit-schedule-days .tag-toggle.selected')].map(b => b.dataset.value);
+    const body = {
+        session_name: document.getElementById('edit-schedule-name').value.trim(),
+        start_time: document.getElementById('edit-schedule-start').value,
+        end_time: document.getElementById('edit-schedule-end').value,
+        recurring_days: days.join(',')
+    };
+    if (days.length === 0) return showToast('Select at least one day.', 'error');
+    if (body.end_time <= body.start_time) return showToast('End time must be after start time.', 'error');
+
+    const button = document.getElementById('save-schedule-btn');
+    setBusy(button, true);
+    const result = await api(`/api/schedules/${editingScheduleId}`, { method: 'PATCH', body });
+    setBusy(button, false);
+    if (!result.ok) return showToast(errorMessage(result, "Couldn't save the schedule."), 'error');
+    closeEditSchedule();
+    showToast('Schedule updated.', 'success');
+    loadSchedules();
+}
+
+// ==========================================
+// LIVE POLLS (instructor)
+// ==========================================
+const MIN_POLL_OPTIONS = 2;
+const MAX_POLL_OPTIONS = 6;
+let instructorPollsRequestId = 0;
+
+socket.on('pollsUpdated', (data) => {
+    if (activeSessionId && data && String(data.session_id) === String(activeSessionId)) loadInstructorPolls();
+});
+
+function addPollOptionInput(value = '') {
+    const list = document.getElementById('poll-option-inputs');
+    if (list.children.length >= MAX_POLL_OPTIONS) return;
+    const row = document.createElement('div');
+    row.className = 'poll-option-input';
+    row.innerHTML = `
+        <input type="text" class="form-input" maxlength="100" required>
+        <button type="button" class="schedule-delete-btn" data-remove-option aria-label="Remove this choice">${ICONS.trash}</button>`;
+    row.querySelector('input').value = value;
+    list.appendChild(row);
+    syncPollOptionInputs();
+}
+
+// Numbers the placeholders, and hides remove / add buttons at the 2 and 6 choice limits
+function syncPollOptionInputs() {
+    const rows = [...document.getElementById('poll-option-inputs').children];
+    rows.forEach((row, i) => {
+        row.querySelector('input').placeholder = `Choice ${i + 1}`;
+        row.querySelector('input').setAttribute('aria-label', `Choice ${i + 1}`);
+        row.querySelector('[data-remove-option]').hidden = rows.length <= MIN_POLL_OPTIONS;
+    });
+    document.getElementById('add-poll-option-btn').hidden = rows.length >= MAX_POLL_OPTIONS;
+}
+
+function resetPollForm() {
+    document.getElementById('poll-question-input').value = '';
+    document.getElementById('poll-option-inputs').innerHTML = '';
+    for (let i = 0; i < MIN_POLL_OPTIONS; i++) addPollOptionInput();
+}
+
+async function launchPoll(event) {
+    event.preventDefault();
+    if (!activeSessionId) return showToast('Start a session before launching a poll.', 'info');
+    const question = document.getElementById('poll-question-input').value.trim();
+    const options = [...document.querySelectorAll('#poll-option-inputs input')].map(i => i.value.trim());
+    if (options.some(o => !o)) return showToast('Fill in every choice, or remove the empty ones.', 'error');
+
+    const button = document.getElementById('launch-poll-btn');
+    setBusy(button, true);
+    const result = await api(`/api/sessions/${activeSessionId}/polls`, { method: 'POST', body: { question, options } });
+    setBusy(button, false);
+    if (!result.ok) return showToast(errorMessage(result, "Couldn't launch the poll."), 'error');
+    showToast('Poll launched!', 'success');
+    resetPollForm();
+    loadInstructorPolls();
+}
+
+async function loadInstructorPolls() {
+    const panel = document.getElementById('instructor-poll-panel');
+    const container = document.getElementById('instructor-polls-container');
+    if (!activeSessionId) {
+        panel.hidden = true;
+        return;
+    }
+    const requestId = ++instructorPollsRequestId;
+    const result = await api(`/api/sessions/${activeSessionId}/polls`);
+    if (requestId !== instructorPollsRequestId) return;
+    if (result.status === 503) { // Polls not set up on this server (database not migrated)
+        panel.hidden = true;
+        return;
+    }
+    panel.hidden = false;
+    if (!result.ok || !Array.isArray(result.data)) {
+        container.innerHTML = `<p class="inline-error">${escapeHTML(errorMessage(result, "Couldn't load polls."))}</p>`;
+        return;
+    }
+    container.innerHTML = result.data.map(poll => PollUI.render(poll, {
+        actionsHTML: `
+            ${poll.is_open ? `<button type="button" class="action-btn btn-compact" data-poll-action="close" data-poll-id="${Number(poll.poll_id)}">Close poll</button>` : ''}
+            <button type="button" class="schedule-delete-btn" data-poll-action="delete" data-poll-id="${Number(poll.poll_id)}"
+                aria-label="Delete poll" title="Delete poll">${ICONS.trash}</button>`
+    })).join('');
+}
+
+async function handlePollAction(event) {
+    const button = event.target.closest('[data-poll-action]');
+    if (!button) return;
+    const pollId = encodeURIComponent(button.dataset.pollId);
+    if (button.dataset.pollAction === 'close') {
+        setBusy(button, true);
+        const result = await api(`/api/polls/${pollId}/close`, { method: 'PATCH' });
+        setBusy(button, false);
+        if (!result.ok) return showToast(errorMessage(result, "Couldn't close the poll."), 'error');
+        showToast('Poll closed. Students can now see the results.', 'success');
+        loadInstructorPolls();
+    } else if (button.dataset.pollAction === 'delete') {
+        showConfirmModal('Delete this poll and all its votes?', async () => {
+            const result = await api(`/api/polls/${pollId}`, { method: 'DELETE' });
+            if (!result.ok) return showToast(errorMessage(result, "Couldn't delete the poll."), 'error');
+            showToast('Poll deleted.', 'success');
+            loadInstructorPolls();
+        });
     }
 }
 

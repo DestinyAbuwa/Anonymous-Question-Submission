@@ -12,7 +12,7 @@ const path = require('path');
 const mysql = require('mysql2/promise');
 const { connectionOptions } = require('../config/connection');
 
-const APP_TABLES = ['Users', 'Classes', 'Enrollments', 'Sessions', 'Questions', 'Tags', 'Interactions'];
+const APP_TABLES = ['Users', 'Classes', 'Enrollments', 'Sessions', 'Questions', 'Tags', 'Interactions', 'Polls', 'PollOptions', 'PollVotes'];
 
 async function main() {
     const force = process.argv.includes('--force');

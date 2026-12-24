@@ -112,7 +112,9 @@ function renderClasses(classes, activeSessionMap = {}) {
                 </button>
             </div>
             <div class="class-card-body">
-                <div class="join-code-badge">Code: ${escapeHTML(c.join_code)}</div>
+                <div class="join-code-badge">Code: ${escapeHTML(c.join_code)}</div><button type="button"
+                    class="copy-code-btn" data-action="copy-code" data-code="${escapeHTML(c.join_code)}"
+                    aria-label="Copy join code for ${escapeHTML(c.class_name)}">${COPY_ICON} Copy</button>
         `;
 
         // Add continue button if there's an active session
@@ -140,12 +142,27 @@ function renderClasses(classes, activeSessionMap = {}) {
     });
 }
 
+const COPY_ICON = '<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>';
+
+async function copyJoinCode(code, button) {
+    if (!code) return;
+    if (!(await copyToClipboard(code))) return showToast(`Couldn't copy. The join code is ${code}.`, 'error');
+    showToast(`Join code ${code} copied!`, 'success');
+    button.classList.add('copied');
+    button.lastChild.textContent = ' Copied';
+    setTimeout(() => {
+        button.classList.remove('copied');
+        button.lastChild.textContent = ' Copy';
+    }, 1500);
+}
+
 // One delegated listener for the card buttons (no inline onclick, for the CSP).
-// The data-* values come from Number(), never raw user text.
+// data-class-id comes from Number(); data-code is the server-generated join code, HTML-escaped.
 function handleClassGridClick(event) {
     const button = event.target.closest('button[data-action]');
     if (!button) return;
     event.stopPropagation(); // Don't also trigger the card's own click
+    if (button.dataset.action === 'copy-code') return copyJoinCode(button.dataset.code, button);
     const id = Number(button.dataset.classId);
     if (!Number.isInteger(id) || id <= 0) return;
 

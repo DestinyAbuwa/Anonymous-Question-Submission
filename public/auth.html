@@ -12,19 +12,21 @@
         body {
             margin: 0;
             padding: 0;
-            height: 100vh;
-            overflow: hidden;
-            /* Prevents scrolling on the login page */
         }
 
+        /* min-height (not height) so the page can grow and scroll when the form is taller
+           than the window, e.g. the instructor sign-up fields on a laptop screen */
         .auth-split-container {
             display: flex;
-            height: 100vh;
-            width: 100vw;
+            min-height: 100vh;
         }
 
         .auth-left-pane {
             flex: 1;
+            /* The banner stays put while the form side scrolls */
+            position: sticky;
+            top: 0;
+            height: 100vh;
             background: linear-gradient(135deg, rgba(44, 62, 80, 0.9), rgba(52, 152, 219, 0.8)), url('https://images.unsplash.com/photo-1524178232363-1fb2b075b655?q=80&w=2070&auto=format&fit=crop') center/cover;
             display: flex;
             flex-direction: column;
@@ -37,9 +39,13 @@
             flex: 1;
             background-color: var(--bg-color);
             display: flex;
-            align-items: center;
-            justify-content: center;
             padding: 2rem;
+        }
+
+        /* margin: auto centers the card when it fits and, unlike align-items: center,
+           never pushes its top out of reach when it's taller than the window */
+        .auth-right-pane .auth-form-wrapper {
+            margin: auto;
         }
 
         .auth-form-wrapper {
@@ -109,6 +115,8 @@
 </head>
 
 <body>
+    <!-- No navbar on this page, so the theme toggle floats in the corner (wired up by theme.js) -->
+    <button id="theme-toggle" class="theme-btn theme-btn-floating"></button>
 
     <div class="auth-split-container">
         <!-- The Left Banner (Brand & Value Prop) -->
@@ -186,7 +194,14 @@
 
                     <label
                         style="font-weight: bold; display: block; margin-bottom: 5px; color: var(--heading-color);">Password</label>
-                    <input type="password" id="reg-password" required style="margin-bottom: 15px;">
+                    <input type="password" id="reg-password" autocomplete="new-password" minlength="6"
+                        maxlength="128" required style="margin-bottom: 15px;">
+
+                    <label for="reg-password-confirm"
+                        style="font-weight: bold; display: block; margin-bottom: 5px; color: var(--heading-color);">Confirm
+                        Password</label>
+                    <input type="password" id="reg-password-confirm" autocomplete="new-password" minlength="6"
+                        maxlength="128" required style="margin-bottom: 15px;">
 
                     <label
                         style="font-weight: bold; display: block; margin-bottom: 10px; color: var(--heading-color);">I

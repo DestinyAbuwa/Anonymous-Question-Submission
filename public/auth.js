@@ -6,6 +6,9 @@ document.addEventListener('DOMContentLoaded', () => {
         showToast('Your session expired. Please log in again.', 'info');
         history.replaceState(null, '', 'auth.html'); // Don't re-show it on refresh
     }
+    // Arrived from a class join link (saved by student-home.js): joined right after logging in
+    const pendingJoin = sessionStorage.getItem('pendingJoinCode');
+    if (pendingJoin) showToast(`Log in or sign up to join class ${pendingJoin}.`, 'info');
 });
 
 // 1. UI Toggle Logic
@@ -80,6 +83,7 @@ async function handleAuth(url, bodyData) {
             setTimeout(() => {
                 const role = String(data.role).toLowerCase();
                 if (role === 'instructor') {
+                    sessionStorage.removeItem('pendingJoinCode'); // Join links are for students
                     window.location.href = 'instructor-home.html';
                 } else {
                     window.location.href = 'student-home.html';
@@ -107,6 +111,12 @@ formRegister.addEventListener('submit', (e) => {
     e.preventDefault();
     const email = document.getElementById('reg-email').value;
     const password = document.getElementById('reg-password').value;
+    const confirmPassword = document.getElementById('reg-password-confirm').value;
+    // Catches a typo'd password before the account is created with it
+    if (password !== confirmPassword) {
+        document.getElementById('reg-password-confirm').focus();
+        return showToast('The two passwords do not match.', 'error');
+    }
     const full_name = document.getElementById('reg-name').value; // NEW: Grab the name!
     const body = { email, password, role: selectedRole, full_name };
     // Instructors must enter the invite code their administrator shared (checked on the server)

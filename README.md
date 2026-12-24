@@ -22,11 +22,13 @@ In development, reset-password emails are printed to the server console (leave `
 
 ### Upgrading an existing database
 
-Databases created before password-reset sessions were added need one extra column. Until it's added, a password reset won't log out other sessions; the server warns about this at startup:
+Databases created with an older `schema.sql` are missing some columns. Add them, without touching any data, with:
 
-```sql
-ALTER TABLE Users ADD COLUMN password_changed_at DATETIME NULL;
+```bash
+npm run db:migrate          # safe to re-run; only adds what's missing. Restart the server afterwards.
 ```
+
+Until then the server warns at startup and falls back to the old behavior: a password reset won't log out other sessions, and every meeting of a recurring schedule shares one session (all weeks' questions in one CSV). On Railway/Render, run it once from the service's shell, or locally with your `.env` pointed at the hosted database.
 
 ## Tests
 
@@ -34,7 +36,7 @@ ALTER TABLE Users ADD COLUMN password_changed_at DATETIME NULL;
 npm test
 ```
 
-This starts the real server against MySQL and checks login, the instructor invite code, access control, rate limits, CSV export, sockets and the full password-reset flow. It uses `DB_NAME`, or `TEST_DB_NAME` if set (recommended: a separate database initialized with `npm run db:init`). The test users and classes it creates are deleted again afterwards. Socket tests need Node 22+ and are skipped on older versions.
+This starts the real server against MySQL and checks login, the instructor invite code, access control, rate limits, CSV export, schedules, moderation, class management, polls, sockets and the full password-reset flow. It uses `DB_NAME`, or `TEST_DB_NAME` if set (recommended: a separate database initialized with `npm run db:init`). The test users and classes it creates are deleted again afterwards. Socket tests need Node 22+ and are skipped on older versions.
 
 ## Environment variables
 
@@ -123,4 +125,10 @@ Render has no managed MySQL, so use an external provider (e.g. Aiven, or a Railw
 
 **Phase 7: Instructor Power Tools**
 - [x] CSV Data Export (Download session analytics)
+- [x] Past Sessions list (one session per class meeting, each exportable)
+- [x] Live Polls (results hidden until you vote; one changeable vote per student)
+- [x] Question moderation: instructors remove questions; students delete their own
+- [x] Answered section, and a "You asked this" label only the author sees
+- [x] Join link + QR code, new join code, student roster, leave class
+- [x] Edit and delete recurring schedules
 - [ ] Hidden Profanity Dashboard to monitor flagged users.

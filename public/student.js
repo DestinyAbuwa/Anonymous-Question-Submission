@@ -13,6 +13,8 @@ const ICONS = {
     user: '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>',
     pin: '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="17" x2="12" y2="22"/><path d="M5 17h14v-1.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.6V6a3 3 0 0 0-6 0v4.6a2 2 0 0 1-1.11 1.95l-1.78.9A2 2 0 0 0 5 15.24Z"/></svg>',
     up: '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m18 15-6-6-6 6"/></svg>',
+    check: '<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>',
+    trash: '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>',
     pause: '<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="4" height="16" x="6" y="4"/><rect width="4" height="16" x="14" y="4"/></svg>',
     waiting: '<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" class="empty-state-icon" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2" ry="2"/><line x1="9" y1="9" x2="15" y2="9"/><line x1="9" y1="15" x2="15" y2="15"/></svg>',
     board: '<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" class="empty-state-icon" aria-hidden="true"><rect width="20" height="14" x="2" y="7" rx="2" ry="2"/><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"/></svg>'
@@ -154,9 +156,11 @@ async function checkActiveSession() {
             sessionInfo.querySelector(".session-name").textContent = `Live: ${result.data.session.session_name}`;
         }
         loadStudentFeed();
+        loadPolls();
     } else {
         currentSessionId = null;
         setSubmitEnabled(false);
+        loadPolls(); // Hides the poll panel
         document.getElementById("live-count-badge").hidden = true;
 
         if (sessionInfo) {
@@ -212,31 +216,54 @@ async function loadStudentFeed() {
         return;
     }
 
-    const questions = result.data;
-    if (questions.length === 0) {
-        container.innerHTML = `
-            <div class="empty-state">
-                ${ICONS.board}
-                <p>No questions yet. Be the first to ask!</p>
-            </div>`;
-        return;
-    }
+    // Open questions in the main list; answered ones in a collapsible section below, so the
+    // student who asked can see theirs was answered instead of it just disappearing
+    const open = result.data.filter((q) => q.status !== "Answered");
+    const answered = result.data.filter((q) => q.status === "Answered");
 
-    container.innerHTML = questions.map(renderFeedCard).join("");
+    const openHTML = open.length > 0
+        ? open.map(renderFeedCard).join("")
+        : `<div class="empty-state">
+                ${ICONS.board}
+                <p>${answered.length > 0 ? "No open questions right now. Ask another!" : "No questions yet. Be the first to ask!"}</p>
+            </div>`;
+    const answeredHTML = answered.length > 0
+        ? `<details class="answered-section" ${answeredOpen ? "open" : ""}>
+                <summary>Answered (${answered.length})</summary>
+                ${answered.map(renderFeedCard).join("")}
+            </details>`
+        : "";
+
+    container.innerHTML = openHTML + answeredHTML;
 }
+
+// Remembers whether the Answered section is expanded across live re-renders
+let answeredOpen = false;
+document.getElementById("student-feed-container")?.addEventListener("toggle", (event) => {
+    if (event.target.classList.contains("answered-section")) answeredOpen = event.target.open;
+}, true);
 
 function renderFeedCard(q) {
     const id = Number(q.question_id);
+    const isAnswered = q.status === "Answered";
     const tagsHTML = (q.tags ? q.tags.split(",") : [])
         .map((tag) => `<span class="tag-badge" data-tag="${escapeHTML(tag)}">${escapeHTML(tag)}</span>`)
         .join(" ");
     const liveBadge = q.status === "Displayed" ? '<span class="live-badge">Answering Live</span>' : "";
-    const pinIcon = q.is_pinned ? `<span class="pinned-label">${ICONS.pin}</span>` : "";
+    const answeredBadge = isAnswered ? `<span class="answered-badge">${ICONS.check} Answered</span>` : "";
+    const pinIcon = q.is_pinned && !isAnswered ? `<span class="pinned-label">${ICONS.pin}</span>` : "";
+    // Only the author sees this (the server computes is_mine per viewer); everyone else sees "Anonymous"
+    const mineBadge = q.is_mine ? '<span class="mine-badge">You asked this</span>' : "";
+    const deleteBtn = q.is_mine
+        ? `<button type="button" class="question-delete-btn" data-delete-id="${id}" aria-label="Delete your question" title="Delete your question">${ICONS.trash}</button>`
+        : "";
 
     return `
-        <div class="feed-card ${q.is_pinned ? "pinned" : ""}">
+        <div class="feed-card ${q.is_pinned && !isAnswered ? "pinned" : ""} ${isAnswered ? "is-answered" : ""} ${q.is_mine ? "is-mine" : ""}">
             <div class="upvote-column">
-                <button type="button" class="upvote-btn" data-id="${id}" aria-label="Upvote">${ICONS.up}</button>
+                <button type="button" class="upvote-btn ${q.my_upvote ? "upvoted" : ""}" data-id="${id}"
+                    aria-label="${q.my_upvote ? "Remove your upvote" : "Upvote"}" aria-pressed="${Boolean(q.my_upvote)}"
+                    ${isAnswered ? "disabled" : ""}>${ICONS.up}</button>
                 <span class="upvote-count">${Number(q.upvotes) || 0}</span>
             </div>
             <div class="question-body">
@@ -245,16 +272,22 @@ function renderFeedCard(q) {
                         ${getAvatar(id)}
                         ${pinIcon}
                         <span class="question-time">${escapeHTML(timeAgo(q.timestamp))}</span>
+                        ${mineBadge}
+                        ${answeredBadge}
                     </div>
-                    <div class="question-tags">${tagsHTML}</div>
+                    ${deleteBtn}
                 </div>
                 <div class="question-content">${liveBadge}${escapeHTML(q.content)}</div>
+                ${tagsHTML ? `<div class="question-tags feed-card-tags">${tagsHTML}</div>` : ""}
             </div>
         </div>`;
 }
 
-// One delegated listener for upvotes (no inline onclick)
+// One delegated listener for upvotes and deleting your own question (no inline onclick)
 document.getElementById("student-feed-container")?.addEventListener("click", async (event) => {
+    const deleteButton = event.target.closest("[data-delete-id]");
+    if (deleteButton) return confirmDeleteQuestion(deleteButton.dataset.deleteId);
+
     const button = event.target.closest(".upvote-btn");
     if (!button) return;
     button.disabled = true;
@@ -262,6 +295,72 @@ document.getElementById("student-feed-container")?.addEventListener("click", asy
     button.disabled = false;
     if (!result.ok) return showToast(errorMessage(result, "Error processing upvote."), "error");
     loadStudentFeed();
+});
+
+// ==========================================
+// DELETE YOUR OWN QUESTION
+// ==========================================
+function confirmDeleteQuestion(questionId) {
+    document.getElementById("confirm-message").textContent =
+        "Delete your question? It will be removed for everyone, including its upvotes.";
+    document.getElementById("confirm-modal").style.display = "flex";
+    document.getElementById("confirm-yes-btn").onclick = async () => {
+        hideConfirmModal();
+        const result = await api(`/api/questions/${encodeURIComponent(questionId)}`, { method: "DELETE" });
+        if (!result.ok) return showToast(errorMessage(result, "Could not delete your question."), "error");
+        showToast("Your question was deleted.", "success");
+        loadStudentFeed();
+    };
+}
+
+function hideConfirmModal() {
+    document.getElementById("confirm-modal").style.display = "none";
+}
+document.getElementById("confirm-cancel-btn")?.addEventListener("click", hideConfirmModal);
+
+// ==========================================
+// LIVE POLLS
+// ==========================================
+let pollsRequestId = 0;
+
+socket.on("pollsUpdated", (data) => {
+    if (currentSessionId && data && String(data.session_id) === String(currentSessionId)) loadPolls();
+});
+
+async function loadPolls() {
+    const panel = document.getElementById("poll-panel");
+    const container = document.getElementById("student-polls-container");
+    if (!currentSessionId) {
+        panel.hidden = true;
+        return;
+    }
+    const requestId = ++pollsRequestId;
+    const result = await api(`/api/sessions/${currentSessionId}/polls`);
+    if (requestId !== pollsRequestId) return;
+    // 503 = polls not set up on this server: just keep the panel hidden
+    if (!result.ok || !Array.isArray(result.data) || result.data.length === 0) {
+        panel.hidden = true;
+        return;
+    }
+    panel.hidden = false;
+    // Open poll first (there's at most one), then the most recent closed ones
+    container.innerHTML = result.data
+        .map((poll) => PollUI.render(poll, { canVote: poll.is_open }))
+        .join("");
+}
+
+document.getElementById("student-polls-container")?.addEventListener("click", async (event) => {
+    const button = event.target.closest("[data-option-id]");
+    if (!button || button.disabled) return;
+    const options = button.closest(".poll-options").querySelectorAll("button");
+    options.forEach((b) => (b.disabled = true));
+    const result = await api(`/api/polls/${button.dataset.pollId}/vote`, {
+        method: "POST",
+        body: { option_id: Number(button.dataset.optionId) },
+    });
+    options.forEach((b) => (b.disabled = false));
+    if (!result.ok) showToast(errorMessage(result, "Could not record your vote."), "error");
+    loadPolls();
 });
 
 // ==========================================

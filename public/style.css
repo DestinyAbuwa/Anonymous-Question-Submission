@@ -409,7 +409,8 @@ select:focus {
 }
 
 /* Generic selected state for Schedule Day buttons */
-#schedule-days .tag-toggle.selected {
+#schedule-days .tag-toggle.selected,
+#edit-schedule-days .tag-toggle.selected {
     background-color: var(--primary-brand);
     border-color: var(--primary-brand);
     color: white;
@@ -456,6 +457,54 @@ select:focus {
 
 .theme-btn:hover {
     opacity: 0.7;
+}
+
+/* Pages without a navbar (login, password reset) get the toggle floating in the corner */
+.theme-btn.theme-btn-floating {
+    position: fixed;
+    top: 16px;
+    right: 16px;
+    z-index: 50;
+    width: 44px;
+    height: 44px;
+    border-radius: 50%;
+    background: var(--panel-bg);
+    border: 1px solid var(--border-color);
+    color: var(--heading-color);
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
+}
+
+.theme-btn.theme-btn-floating svg {
+    width: 20px;
+    height: 20px;
+}
+
+/* Show/hide password (added to every password input by theme.js) */
+.password-field {
+    position: relative;
+}
+
+.password-field input {
+    padding-right: 44px;
+}
+
+.password-toggle {
+    position: absolute;
+    top: 50%;
+    right: 8px;
+    transform: translateY(-50%);
+    display: flex;
+    padding: 6px;
+    border: none;
+    background: none;
+    color: var(--muted-text);
+    cursor: pointer;
+    border-radius: 6px;
+}
+
+.password-toggle:hover,
+.password-toggle:focus-visible {
+    color: var(--heading-color);
 }
 
 
@@ -851,6 +900,94 @@ select:focus {
 
 .toast-fade-out {
     animation: fadeOutRight 0.3s ease-in forwards;
+}
+
+/* "×3" counter when the same toast repeats */
+.toast-count {
+    margin-left: auto;
+    padding: 1px 8px;
+    border-radius: 999px;
+    background: var(--bg-color);
+    border: 1px solid var(--border-color);
+    color: var(--muted-text);
+    font-size: 0.8rem;
+    font-weight: 700;
+}
+
+.toast-count[hidden] {
+    display: none;
+}
+
+.toast-bump {
+    animation: toastBump 0.25s ease-out;
+}
+
+@keyframes toastBump {
+    50% {
+        transform: scale(1.04);
+    }
+}
+
+/* Copy-to-clipboard button next to join codes */
+.copy-code-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    margin-left: 8px;
+    padding: 3px 10px;
+    border-radius: 6px;
+    border: 1px solid var(--border-color);
+    background: var(--panel-bg);
+    color: var(--muted-text);
+    font: inherit;
+    font-size: 0.8rem;
+    font-weight: 600;
+    cursor: pointer;
+    vertical-align: middle;
+    transition: 0.2s;
+}
+
+.copy-code-btn:hover,
+.copy-code-btn:focus-visible {
+    color: var(--primary-brand);
+    border-color: var(--primary-brand);
+}
+
+.copy-code-btn.copied {
+    color: #2ecc71;
+    border-color: #2ecc71;
+}
+
+/* Student dashboard: leave a class */
+.leave-class-btn {
+    flex-shrink: 0;
+    background: transparent;
+    border: 1px solid var(--border-color);
+    color: var(--muted-text);
+    border-radius: 6px;
+    padding: 3px 10px;
+    font: inherit;
+    font-size: 0.8rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: 0.2s;
+}
+
+.leave-class-btn:hover,
+.leave-class-btn:focus-visible {
+    color: #e74c3c;
+    border-color: #e74c3c;
+}
+
+/* Line up with the card's join-code badge (which has margin-top: 10px) */
+.class-card-body .copy-code-btn {
+    margin-top: 10px;
+}
+
+.join-code-value {
+    font-weight: 700;
+    letter-spacing: 1px;
+    color: var(--heading-color);
 }
 
 @keyframes slideInRight {
@@ -1698,6 +1835,18 @@ div {
     justify-content: flex-end;
 }
 
+/* Student feed: tags sit on their own row under the question. The student column is narrow,
+   so beside the avatar three tags would wrap into a ragged right-aligned stack. */
+.feed-card-tags {
+    justify-content: flex-start;
+    margin-top: 10px;
+}
+
+/* Lets a long word or URL wrap instead of widening the card */
+.question-body {
+    min-width: 0;
+}
+
 .question-time {
     font-size: 0.85em;
     color: var(--muted-text);
@@ -1854,6 +2003,63 @@ div {
     background: var(--brand-tint);
     padding: 2px 8px;
     border-radius: var(--radius-pill);
+}
+
+.schedule-item-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+}
+
+.schedule-delete-btn {
+    background: transparent;
+    border: none;
+    padding: 2px;
+    display: inline-flex;
+    color: var(--muted-text);
+    cursor: pointer;
+    border-radius: var(--radius-sm);
+    transition: 0.2s;
+}
+
+.schedule-delete-btn:hover,
+.schedule-delete-btn:focus-visible {
+    color: var(--danger);
+}
+
+.schedule-delete-btn:disabled {
+    opacity: 0.5;
+    cursor: wait;
+}
+
+/* Past sessions sidebar */
+.sidebar-panel + .sidebar-panel {
+    margin-top: 20px;
+}
+
+.sidebar-hint {
+    margin: -8px 0 12px;
+    font-size: 0.85em;
+    color: var(--muted-text);
+}
+
+.history-item-footer {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    margin-top: 4px;
+}
+
+.history-item-footer .schedule-item-meta {
+    margin-top: 0;
+}
+
+.history-item-footer .action-btn {
+    padding: 3px 10px;
+    font-size: 0.8em;
+    flex-shrink: 0;
 }
 
 .inline-error {
@@ -2123,4 +2329,407 @@ div {
 .class-delete-btn:focus-visible {
     opacity: 1;
     color: #e74c3c;
+}
+
+/* ========================================== */
+/* ANSWERED SECTION, "YOU ASKED THIS", POLLS  */
+/* ========================================== */
+/* Student page: the left column holds the question form and the poll panel */
+.column-stack {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    gap: 30px;
+    min-width: 0;
+}
+
+.column-stack > .panel {
+    flex: none;
+}
+
+.poll-panel[hidden] {
+    display: none;
+}
+
+/* Upvoted by you */
+.upvote-btn.upvoted {
+    border-color: var(--primary-brand);
+    color: var(--primary-brand);
+    background-color: var(--brand-tint);
+}
+
+.upvote-btn:disabled {
+    opacity: 0.5;
+    cursor: default;
+}
+
+.mine-badge,
+.answered-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 8px;
+    border-radius: var(--radius-pill);
+    font-size: 0.75rem;
+    font-weight: 700;
+}
+
+.mine-badge {
+    color: var(--primary-brand);
+    background: var(--brand-tint);
+    border: 1px solid var(--brand-tint-border);
+}
+
+.answered-badge {
+    color: #16a34a;
+    background: rgba(22, 163, 74, 0.1);
+    border: 1px solid rgba(22, 163, 74, 0.25);
+}
+
+.feed-card.is-answered,
+.question-card.is-answered {
+    opacity: 0.8;
+}
+
+.question-delete-btn {
+    flex-shrink: 0;
+    background: none;
+    border: none;
+    padding: 4px;
+    display: inline-flex;
+    color: var(--muted-text);
+    cursor: pointer;
+    border-radius: var(--radius-sm);
+}
+
+.question-delete-btn:hover,
+.question-delete-btn:focus-visible {
+    color: var(--danger);
+}
+
+.answered-section {
+    margin-top: 10px;
+    border-top: 1px solid var(--border-color);
+    padding-top: 12px;
+}
+
+.answered-section > summary {
+    cursor: pointer;
+    font-weight: 700;
+    color: var(--muted-text);
+    margin-bottom: 12px;
+    user-select: none;
+}
+
+.answered-section > summary:hover {
+    color: var(--heading-color);
+}
+
+/* Poll cards (rendered by polls.js) */
+.poll-card {
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-md);
+    padding: 16px;
+    margin-bottom: 14px;
+    background: var(--panel-bg);
+}
+
+.poll-card.is-open {
+    border-color: var(--brand-tint-border);
+    box-shadow: 0 0 0 3px var(--brand-tint);
+}
+
+.poll-card-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 8px;
+}
+
+.poll-card-actions {
+    display: inline-flex;
+    gap: 6px;
+}
+
+.poll-question {
+    margin: 0 0 12px;
+    font-size: 1.05rem;
+    color: var(--heading-color);
+    overflow-wrap: anywhere;
+}
+
+.poll-options {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.poll-option {
+    position: relative;
+    overflow: hidden;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    padding: 10px 12px;
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-sm);
+    background: var(--bg-color);
+    color: var(--heading-color);
+    font: inherit;
+    text-align: left;
+}
+
+button.poll-option {
+    cursor: pointer;
+    transition: border-color 0.2s;
+}
+
+button.poll-option:hover,
+button.poll-option:focus-visible {
+    border-color: var(--primary-brand);
+}
+
+button.poll-option:disabled {
+    cursor: wait;
+}
+
+.poll-option.is-mine {
+    border-color: var(--primary-brand);
+}
+
+/* Result bar behind the label */
+.poll-option-fill {
+    position: absolute;
+    inset: 0 auto 0 0;
+    background: var(--brand-tint);
+    transition: width 0.4s ease;
+    pointer-events: none;
+}
+
+.poll-option.is-mine .poll-option-fill {
+    background: var(--brand-tint-border);
+}
+
+.poll-option-label,
+.poll-option-result {
+    position: relative;
+    overflow-wrap: anywhere;
+}
+
+.poll-option-label em {
+    font-style: normal;
+    font-size: 0.8em;
+    color: var(--primary-brand);
+    font-weight: 700;
+}
+
+.poll-option-result {
+    flex-shrink: 0;
+    font-weight: 700;
+}
+
+.poll-option-result small {
+    font-weight: 500;
+    color: var(--muted-text);
+}
+
+.poll-footer {
+    margin: 10px 0 0;
+    font-size: 0.85em;
+    color: var(--muted-text);
+}
+
+/* Instructor: Remove question button */
+.action-btn.action-btn-danger:hover,
+.action-btn.action-btn-danger:focus-visible {
+    color: var(--danger);
+    border-color: var(--danger);
+}
+
+.question-actions .action-btn.action-btn-danger {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+}
+
+/* Poll creation form */
+.poll-panel .feed-header {
+    margin-bottom: 12px;
+}
+
+.poll-form {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding-bottom: 18px;
+    margin-bottom: 18px;
+    border-bottom: 1px solid var(--border-color);
+}
+
+.poll-option-inputs {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.poll-option-input {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.poll-option-input .form-input {
+    flex: 1;
+}
+
+.poll-option-input [hidden],
+.poll-form-actions [hidden] {
+    display: none;
+}
+
+.poll-form-actions {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+    margin-top: 4px;
+}
+
+.poll-form-hint {
+    color: var(--muted-text);
+    font-size: 0.8rem;
+}
+
+/* Students (roster) sidebar */
+.sidebar-count {
+    color: var(--muted-text);
+    font-weight: 500;
+    font-size: 0.85em;
+}
+
+.roster-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    max-height: 260px;
+    overflow-y: auto;
+}
+
+.roster-item {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 4px;
+    border-bottom: 1px solid var(--border-color);
+    font-size: 0.85em;
+}
+
+.roster-item:last-child {
+    border-bottom: none;
+}
+
+.roster-name {
+    overflow-wrap: anywhere;
+    color: var(--text-color);
+}
+
+/* Share / QR modal: big enough to project */
+.share-modal-content {
+    max-width: 460px;
+    text-align: center;
+}
+
+.share-hint {
+    color: var(--muted-text);
+    font-size: 0.9rem;
+}
+
+.share-qr {
+    display: block;
+    width: 100%;
+    max-width: 300px;
+    aspect-ratio: 1;
+    margin: 12px auto;
+    background: #ffffff; /* QR codes need a light background, even in dark mode */
+    border-radius: 8px;
+    padding: 8px;
+    box-sizing: border-box;
+}
+
+.share-code {
+    font-size: 2rem;
+    font-weight: 800;
+    letter-spacing: 6px;
+    color: var(--heading-color);
+    margin-bottom: 12px;
+}
+
+.share-link-row {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+}
+
+.share-link-row .form-input {
+    flex: 1;
+    min-width: 0;
+    font-size: 0.85rem;
+}
+
+.share-link-row .copy-code-btn {
+    margin-left: 0;
+    padding: 8px 12px;
+}
+
+.share-footer {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-top: 18px;
+}
+
+/* .modal-content input adds width: 100% and a 15px margin; these dialogs lay out their own inputs */
+.share-link-row .form-input,
+#edit-schedule-form .form-input {
+    margin: 0;
+}
+
+#edit-schedule-form .time-range .form-input {
+    width: auto;
+    flex: 1;
+}
+
+/* .modal-content button makes every dialog button full-width, borderless and spaced out;
+   the share and edit-schedule dialogs use regular inline buttons */
+.share-modal-content button,
+#edit-schedule-form button {
+    width: auto;
+    margin-top: 0;
+    font-size: 0.9rem;
+}
+
+.share-modal-content .copy-code-btn,
+.share-modal-content .action-btn,
+#edit-schedule-form .action-btn {
+    border: 1px solid var(--border-color);
+    padding: 8px 14px;
+}
+
+.share-modal-content .link-btn-danger {
+    padding: 8px 0;
+    background: none;
+}
+
+#edit-schedule-form .tag-toggle {
+    border: 2px solid #cbd5e1;
+    padding: 6px 15px;
+}
+
+#edit-schedule-form .action-btn,
+#edit-schedule-form .submit-btn {
+    padding: 12px;
 }
