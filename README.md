@@ -3,6 +3,8 @@ An Anonymous Question Submission platform to improve classroom engagement betwee
 
 Node.js (Express 5 + Socket.io) serves both the API and the static frontend in `public/`, backed by MySQL 8.
 
+**Want it online for free to test with a class?** Follow [DEPLOY-FREE.md](DEPLOY-FREE.md): a step-by-step guide for Render + TiDB Cloud, no credit card and no hosting experience needed.
+
 ## Local setup
 
 Requires Node.js 20+ and MySQL 8.
@@ -28,7 +30,9 @@ Databases created with an older `schema.sql` are missing some columns. Add them,
 npm run db:migrate          # safe to re-run; only adds what's missing. Restart the server afterwards.
 ```
 
-Until then the server warns at startup and falls back to the old behavior: a password reset won't log out other sessions, and every meeting of a recurring schedule shares one session (all weeks' questions in one CSV). On Railway/Render, run it once from the service's shell, or locally with your `.env` pointed at the hosted database.
+Until then the server warns at startup and falls back to the old behavior: a password reset won't log out other sessions, and every meeting of a recurring schedule shares one session (all weeks' questions in one CSV).
+
+`npm run db:setup` does whichever is needed: it creates the tables in an empty database, or migrates an existing one, and never drops anything. `npm run start:hosted` runs it before starting the server, so a hosted app with that start command sets up and upgrades its own database on every deploy.
 
 ## Tests
 
@@ -76,14 +80,13 @@ Railway runs `npm start` automatically.
 
 ## Deploy on Render
 
-Render has no managed MySQL, so use an external provider (e.g. Aiven, or a Railway MySQL database over its public URL).
+Beginner walkthrough: [DEPLOY-FREE.md](DEPLOY-FREE.md). Render has no managed MySQL, so use an external MySQL-compatible provider (e.g. TiDB Cloud Starter, which is free, or a Railway MySQL database over its public URL). Aiven's free MySQL plan was retired in December 2026.
 
-1. **New → Web Service** from the GitHub repo. Build command: `npm ci`. Start command: `npm start`. Health Check Path: `/healthz`.
+1. **New → Web Service** from the GitHub repo. Build command: `npm ci`. Start command: `npm run start:hosted` (creates or migrates the tables, then starts the server). Health Check Path: `/healthz`.
 2. Add the environment variables from the table above, with `DB_SSL=true`.
-3. If the provider gives you a CA certificate (Aiven does), add it as a **Secret File** named `ca.pem` and set `DB_SSL_CA_PATH=/etc/secrets/ca.pem`.
-4. Run `npm run db:init` once from your machine with the same `DB_*` values in your local `.env`.
+3. If the provider uses a private CA certificate, add it as a **Secret File** named `ca.pem` and set `DB_SSL_CA_PATH=/etc/secrets/ca.pem`. TiDB Cloud's certificate is publicly trusted, so it needs neither.
 
-> Render's free tier sleeps after ~15 minutes without traffic. While asleep, the scheduler can't auto-start or auto-end sessions, so use a paid instance if you rely on scheduled sessions.
+> Render's free tier sleeps after ~15 minutes without traffic. While asleep, the scheduler can't auto-start or auto-end sessions, so use a paid instance if you rely on scheduled sessions. Free web services also block outbound SMTP ports, so password-reset emails only send on a paid instance.
 
 ## After deploying
 

@@ -14,6 +14,16 @@ const { connectionOptions } = require('../config/connection');
 
 const APP_TABLES = ['Users', 'Classes', 'Enrollments', 'Sessions', 'Questions', 'Tags', 'Interactions', 'Polls', 'PollOptions', 'PollVotes'];
 
+// schema.sql without CREATE DATABASE / USE. With dropTables:false the DROP statements are
+// removed too, so the SQL can only create tables (scripts/setup-db.js uses that).
+function schemaSql({ dropTables = true } = {}) {
+    let sql = fs.readFileSync(path.join(__dirname, '..', 'schema.sql'), 'utf8')
+        .replace(/^\s*CREATE DATABASE[^;]*;/gim, '')
+        .replace(/^\s*USE\s+[^;]*;/gim, '');
+    if (!dropTables) sql = sql.replace(/^\s*DROP TABLE[^;]*;/gim, '');
+    return sql;
+}
+
 async function main() {
     const force = process.argv.includes('--force');
     const options = connectionOptions();
@@ -21,10 +31,7 @@ async function main() {
         throw new Error('DB_HOST, DB_USER and DB_NAME must be set (in .env or the environment).');
     }
 
-    const schema = fs.readFileSync(path.join(__dirname, '..', 'schema.sql'), 'utf8');
-    const sql = schema
-        .replace(/^\s*CREATE DATABASE[^;]*;/gim, '')
-        .replace(/^\s*USE\s+[^;]*;/gim, '');
+    const sql = schemaSql();
 
     const connection = await mysql.createConnection({ ...options, multipleStatements: true });
     try {
@@ -48,7 +55,11 @@ async function main() {
     }
 }
 
-main().catch((err) => {
-    console.error(`❌ Database setup failed: ${err.code || ''} ${err.message}`);
-    process.exitCode = 1;
-});
+module.exports = { APP_TABLES, schemaSql };
+
+if (require.main === module) {
+    main().catch((err) => {
+        console.error(`❌ Database setup failed: ${err.code || ''} ${err.message}`);
+        process.exitCode = 1;
+    });
+}

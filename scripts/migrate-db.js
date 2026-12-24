@@ -47,6 +47,54 @@ const INDEXES = [
     ['Sessions', 'idx_sessions_active_ends', 'CREATE INDEX idx_sessions_active_ends ON Sessions (is_active, ends_at)']
 ];
 
+// Adds whatever is missing to an existing database. Returns how many changes were made.
+async function migrate(connection, database) {
+    const [tables] = await connection.query(
+        "SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = ? AND TABLE_NAME IN ('Users', 'Sessions')",
+        [database]
+    );
+    if (tables.length < 2) {
+        throw new Error(`"${database}" has no app tables yet. Run npm run db:init instead.`);
+    }
+
+    let changed = 0;
+    for (const [table, column, sql] of COLUMNS) {
+        const [rows] = await connection.query(
+            'SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? AND COLUMN_NAME = ?',
+            [database, table, column]
+        );
+        if (rows.length === 0) {
+            await connection.query(sql);
+            console.log(`➕ Added ${table}.${column}`);
+            changed++;
+        }
+    }
+    for (const [table, sql] of TABLES) {
+        const [rows] = await connection.query(
+            'SELECT 1 FROM information_schema.TABLES WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?',
+            [database, table]
+        );
+        if (rows.length === 0) {
+            await connection.query(sql);
+            console.log(`➕ Added table ${table}`);
+            changed++;
+        }
+    }
+    for (const [table, index, sql] of INDEXES) {
+        const [rows] = await connection.query(
+            'SELECT 1 FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? AND INDEX_NAME = ?',
+            [database, table, index]
+        );
+        if (rows.length === 0) {
+            await connection.query(sql);
+            console.log(`➕ Added index ${index}`);
+            changed++;
+        }
+    }
+
+    return changed;
+}
+
 async function main() {
     const options = connectionOptions();
     if (!options.host || !options.user || !options.database) {
@@ -55,49 +103,7 @@ async function main() {
 
     const connection = await mysql.createConnection(options);
     try {
-        const [tables] = await connection.query(
-            "SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = ? AND TABLE_NAME IN ('Users', 'Sessions')",
-            [options.database]
-        );
-        if (tables.length < 2) {
-            throw new Error(`"${options.database}" has no app tables yet. Run npm run db:init instead.`);
-        }
-
-        let changed = 0;
-        for (const [table, column, sql] of COLUMNS) {
-            const [rows] = await connection.query(
-                'SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? AND COLUMN_NAME = ?',
-                [options.database, table, column]
-            );
-            if (rows.length === 0) {
-                await connection.query(sql);
-                console.log(`➕ Added ${table}.${column}`);
-                changed++;
-            }
-        }
-        for (const [table, sql] of TABLES) {
-            const [rows] = await connection.query(
-                'SELECT 1 FROM information_schema.TABLES WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?',
-                [options.database, table]
-            );
-            if (rows.length === 0) {
-                await connection.query(sql);
-                console.log(`➕ Added table ${table}`);
-                changed++;
-            }
-        }
-        for (const [table, index, sql] of INDEXES) {
-            const [rows] = await connection.query(
-                'SELECT 1 FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? AND INDEX_NAME = ?',
-                [options.database, table, index]
-            );
-            if (rows.length === 0) {
-                await connection.query(sql);
-                console.log(`➕ Added index ${index}`);
-                changed++;
-            }
-        }
-
+        const changed = await migrate(connection, options.database);
         console.log(changed === 0
             ? `✅ "${options.database}" is already up to date.`
             : `✅ Migrated "${options.database}". Restart the server so it picks up the new columns.`);
@@ -106,7 +112,11 @@ async function main() {
     }
 }
 
-main().catch((err) => {
-    console.error(`❌ Migration failed: ${err.code || ''} ${err.message}`);
-    process.exitCode = 1;
-});
+module.exports = { migrate };
+
+if (require.main === module) {
+    main().catch((err) => {
+        console.error(`❌ Migration failed: ${err.code || ''} ${err.message}`);
+        process.exitCode = 1;
+    });
+}
