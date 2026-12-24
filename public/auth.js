@@ -1,3 +1,16 @@
+// Sent here by redirectToLogin() (theme.js) after a token expired or was revoked.
+// Runs after theme.js's DOMContentLoaded handler, which creates the toast container.
+document.addEventListener('DOMContentLoaded', () => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('expired') === '1') {
+        showToast('Your session expired. Please log in again.', 'info');
+        history.replaceState(null, '', 'auth.html'); // Don't re-show it on refresh
+    }
+    // Arrived from a class join link (saved by student-home.js): joined right after logging in
+    const pendingJoin = sessionStorage.getItem('pendingJoinCode');
+    if (pendingJoin) showToast(`Log in or sign up to join class ${pendingJoin}.`, 'info');
+});
+
 // 1. UI Toggle Logic
 const tabLogin = document.getElementById('tab-login');
 const tabRegister = document.getElementById('tab-register');
@@ -70,6 +83,7 @@ async function handleAuth(url, bodyData) {
             setTimeout(() => {
                 const role = String(data.role).toLowerCase();
                 if (role === 'instructor') {
+                    sessionStorage.removeItem('pendingJoinCode'); // Join links are for students
                     window.location.href = 'instructor-home.html';
                 } else {
                     window.location.href = 'student-home.html';
@@ -97,9 +111,19 @@ formRegister.addEventListener('submit', (e) => {
     e.preventDefault();
     const email = document.getElementById('reg-email').value;
     const password = document.getElementById('reg-password').value;
+    const confirmPassword = document.getElementById('reg-password-confirm').value;
+    // Catches a typo'd password before the account is created with it
+    if (password !== confirmPassword) {
+        document.getElementById('reg-password-confirm').focus();
+        return showToast('The two passwords do not match.', 'error');
+    }
     const full_name = document.getElementById('reg-name').value; // NEW: Grab the name!
-    // NEW: Include full_name in the data we send to the server
-    handleAuth('/api/register', { email, password, role: selectedRole, full_name });
+    const body = { email, password, role: selectedRole, full_name };
+    // Instructors must enter the invite code their administrator shared (checked on the server)
+    if (selectedRole === 'Instructor') {
+        body.instructor_code = document.getElementById('reg-instructor-code').value.trim();
+    }
+    handleAuth('/api/register', body);
 });
 
 // ==========================================
@@ -119,13 +143,18 @@ async function handlePasswordReset() {
 
     startLoader();
 
-    // We will wire this to a real backend email service (like Nodemailer) later
     try {
         const response = await fetch('/api/reset-password', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ email })
         });
+
+        if (response.status === 429 || response.status === 400) {
+            const data = await response.json().catch(() => null);
+            showToast((data && data.error) || 'Please try again later.', 'error');
+            return stopLoader();
+        }
 
         // Even if the email isn't in the database, we show success to prevent email enumeration hacking
         showToast('If an account exists, a reset link has been sent.', 'success');
@@ -137,3 +166,13 @@ async function handlePasswordReset() {
 
     stopLoader();
 }
+// Wire up buttons here instead of inline onclick="" attributes (blocked by the Content-Security-Policy)
+document.getElementById('forgot-password-link').addEventListener('click', (e) => {
+    e.preventDefault();
+    showResetModal();
+});
+document.getElementById('send-reset-btn').addEventListener('click', handlePasswordReset);
+document.getElementById('cancel-reset-btn').addEventListener('click', hideResetModal);
+document.getElementById('google-signin-btn').addEventListener('click', () => {
+    showToast('Google sign-in is coming soon!', 'info');
+});

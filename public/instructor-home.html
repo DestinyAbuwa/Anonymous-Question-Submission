@@ -18,7 +18,7 @@
 
             <button id="theme-toggle" class="theme-btn"></button>
             <div class="nav-divider"></div>
-            <button onclick="logout()" class="nav-logout-btn">Log Out</button>
+            <button type="button" data-action="logout" class="nav-logout-btn">Log Out</button>
         </div>
     </nav>
 
@@ -30,7 +30,7 @@
                 <p class="subtitle" id="welcome-message">Loading user...</p>
             </div>
             <!-- Moved the button here! -->
-            <button class="submit-btn" style="width: auto; padding: 10px 20px;" onclick="showCreateModal()">+ Create
+            <button class="submit-btn" style="width: auto; padding: 10px 20px;" id="show-create-modal-btn">+ Create
                 Class</button>
         </header>
 
@@ -46,10 +46,10 @@
             <p style="color: var(--muted-text)">Generate a unique code for your students to join.</p>
 
             <!-- WRAP IN A FORM AND USE onsubmit -->
-            <form onsubmit="event.preventDefault(); handleCreateClass();">
+            <form id="create-class-form">
                 <input type="text" id="class-name-input" placeholder="e.g., CS 101: Intro to Programming" required>
                 <button type="submit" class="btn-primary">Create Class</button>
-                <button type="button" onclick="hideCreateModal()" class="btn-secondary">Cancel</button>
+                <button type="button" id="cancel-create-btn" class="btn-secondary">Cancel</button>
             </form>
 
         </div>
@@ -61,7 +61,7 @@
             <h3 style="margin-top:0;">Confirm Action</h3>
             <p id="confirm-message">Are you sure?</p>
             <div style="display: flex; gap: 10px; margin-top: 20px;">
-                <button onclick="hideConfirmModal()"
+                <button type="button" id="confirm-cancel-btn"
                     style="color: var(--text-color); flex: 1; padding: 10px; background: var(--bg-color); border: 1px solid var(--border-color); cursor: pointer;">Cancel</button>
                 <button id="confirm-yes-btn"
                     style="flex: 1; padding: 10px; background: #e74c3c; color: white; border: none; cursor: pointer;">Yes,

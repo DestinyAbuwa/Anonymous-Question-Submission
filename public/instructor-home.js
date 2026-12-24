@@ -106,15 +106,15 @@ function renderClasses(classes, activeSessionMap = {}) {
         let cardContent = `
             <div class="class-card-header" style="display: flex; justify-content: space-between; align-items: flex-start;">
                 <h3>${escapeHTML(c.class_name)}</h3>
-                <button onclick="event.stopPropagation(); deleteClass(${Number(c.class_id)})" 
-                        style="background: transparent; border: none; color: var(--text-color); opacity: 0.7; cursor: pointer; font-size: 1.2rem; transition: 0.2s;" 
-                        onmouseover="this.style.opacity='1'; this.style.color='#e74c3c';" 
-                        onmouseout="this.style.opacity='0.7'; this.style.color='var(--text-color)';">
+                <button type="button" class="class-delete-btn" data-action="delete-class"
+                        data-class-id="${Number(c.class_id)}" aria-label="Delete class">
                     <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>
                 </button>
             </div>
             <div class="class-card-body">
-                <div class="join-code-badge">Code: ${escapeHTML(c.join_code)}</div>
+                <div class="join-code-badge">Code: ${escapeHTML(c.join_code)}</div><button type="button"
+                    class="copy-code-btn" data-action="copy-code" data-code="${escapeHTML(c.join_code)}"
+                    aria-label="Copy join code for ${escapeHTML(c.class_name)}">${COPY_ICON} Copy</button>
         `;
 
         // Add continue button if there's an active session
@@ -125,8 +125,7 @@ function renderClasses(classes, activeSessionMap = {}) {
                         <span class="pulse-dot"></span>
                         LIVE: ${escapeHTML(activeSession.session_name)}
                     </div>
-                    <button 
-                        onclick="event.stopPropagation(); window.location.href = 'instructor.html?classId=${Number(c.class_id)}'"
+                    <button type="button" data-action="open-class" data-class-id="${Number(c.class_id)}"
                         class="submit-btn" style="padding: 10px; font-size: 0.95em;">
                         Continue Session &rarr;
                     </button>
@@ -143,9 +142,50 @@ function renderClasses(classes, activeSessionMap = {}) {
     });
 }
 
+const COPY_ICON = '<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>';
+
+async function copyJoinCode(code, button) {
+    if (!code) return;
+    if (!(await copyToClipboard(code))) return showToast(`Couldn't copy. The join code is ${code}.`, 'error');
+    showToast(`Join code ${code} copied!`, 'success');
+    button.classList.add('copied');
+    button.lastChild.textContent = ' Copied';
+    setTimeout(() => {
+        button.classList.remove('copied');
+        button.lastChild.textContent = ' Copy';
+    }, 1500);
+}
+
+// One delegated listener for the card buttons (no inline onclick, for the CSP).
+// data-class-id comes from Number(); data-code is the server-generated join code, HTML-escaped.
+function handleClassGridClick(event) {
+    const button = event.target.closest('button[data-action]');
+    if (!button) return;
+    event.stopPropagation(); // Don't also trigger the card's own click
+    if (button.dataset.action === 'copy-code') return copyJoinCode(button.dataset.code, button);
+    const id = Number(button.dataset.classId);
+    if (!Number.isInteger(id) || id <= 0) return;
+
+    if (button.dataset.action === 'delete-class') deleteClass(id);
+    else if (button.dataset.action === 'open-class') window.location.href = `instructor.html?classId=${id}`;
+}
+
 // Modal Logic
 function showCreateModal() { document.getElementById('create-class-modal').style.display = 'flex'; }
 function hideCreateModal() { document.getElementById('create-class-modal').style.display = 'none'; }
+
+document.addEventListener('DOMContentLoaded', () => {
+    // Capture phase: runs before the card's own onclick, so stopPropagation() keeps
+    // the delete button from also opening the class
+    document.getElementById('class-grid').addEventListener('click', handleClassGridClick, true);
+    document.getElementById('show-create-modal-btn').addEventListener('click', showCreateModal);
+    document.getElementById('cancel-create-btn').addEventListener('click', hideCreateModal);
+    document.getElementById('confirm-cancel-btn').addEventListener('click', hideConfirmModal);
+    document.getElementById('create-class-form').addEventListener('submit', (event) => {
+        event.preventDefault();
+        handleCreateClass();
+    });
+});
 
 // Create logic (Auto-refreshes the grid without reloading the page!)
 // 3. Update handleCreateClass() to use Toast Notifications instead of alerts

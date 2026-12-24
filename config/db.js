@@ -19,16 +19,22 @@ require('dotenv').config();
 
 // A "pool" creates a set of reusable connections rather than opening and closing a new one every time.
 // This prevents the server from crashing if multiple students submit questions at the exact same second.
+// Host, port, credentials, SSL and timezone settings live in config/connection.js.
+const { connectionOptions } = require('./connection');
+
 const pool = mysql.createPool({
-    host: process.env.DB_HOST,         // e.g., 'localhost' (where the database lives)
-    user: process.env.DB_USER,         // e.g., 'root' (your MySQL username)
-    password: process.env.DB_PASSWORD, // The secret password pulled safely from .env
-    database: process.env.DB_NAME,     // e.g., 'anonymous_qa_db' (the specific database we want to use)
-    
+    ...connectionOptions(),
+
     // Pool Management Rules:
     waitForConnections: true, // If all connections are busy, make new requests wait in line instead of failing
-    connectionLimit: 10,      // Maximum number of connections open at once (like having 10 cashiers at a store)
-    queueLimit: 0             // How many requests can wait in line? (0 means unlimited)
+    connectionLimit: Number(process.env.DB_CONNECTION_LIMIT) || 10, // Max open connections (many hosted plans cap this)
+    queueLimit: 0,            // How many requests can wait in line? (0 means unlimited)
+    enableKeepAlive: true     // Stops cloud load balancers from silently dropping idle connections
+});
+
+// Make MySQL's own clock (NOW(), CURRENT_TIMESTAMP defaults) UTC for every pooled connection
+pool.pool.on('connection', (connection) => {
+    connection.query("SET time_zone = '+00:00'");
 });
 
 
@@ -36,21 +42,28 @@ const pool = mysql.createPool({
 // 3. TESTING THE CONNECTION ON STARTUP
 // ==========================================
 
-// When we start the server, we immediately try to borrow one connection just to test it.
-// This way, if our password is wrong, it fails immediately rather than failing when a student tries to use it.
-pool.getConnection()
-    .then(connection => {
-        // If successful, print a green success message to our VS Code terminal
-        console.log('✅ MySQL Database Successfully Connected!');
-        
-        // CRITICAL: Always release the connection back to the pool so other users can use it!
-        // If you forget this, the connection stays "busy" forever (a memory leak).
+// Try a few times with increasing delays: on Railway/Render the database may still be waking up
+// when the app boots. The server keeps running either way; requests return a clean 500/503
+// until the database is reachable, and the pool reconnects automatically.
+async function checkConnection(attempt = 1, maxAttempts = 5) {
+    try {
+        const connection = await pool.getConnection();
         connection.release();
-    })
-    .catch(err => {
-        // If it fails (e.g., wrong password or MySQL Workbench is closed), print the exact error
-        console.error('❌ Database Connection Failed:', err.message);
-    });
+        console.log('✅ MySQL Database Successfully Connected!');
+        return true;
+    } catch (err) {
+        console.error(`❌ Database connection failed (attempt ${attempt}/${maxAttempts}): ${err.code || ''} ${err.message}`);
+        if (attempt >= maxAttempts) {
+            console.error('❌ Giving up on the startup check. Verify DB_HOST, DB_PORT, DB_USER, DB_PASSWORD, DB_NAME and DB_SSL. ' +
+                'The server stays up and /healthz reports 503 until the database is reachable.');
+            return false;
+        }
+        const delayMs = Math.min(2000 * 2 ** (attempt - 1), 15000);
+        await new Promise(resolve => setTimeout(resolve, delayMs));
+        return checkConnection(attempt + 1, maxAttempts);
+    }
+}
+pool.ready = checkConnection();
 
 
 // ==========================================
