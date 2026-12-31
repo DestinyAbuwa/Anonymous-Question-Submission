@@ -14,7 +14,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     // Remove the token from the address bar and history now that it's in memory
-    history.replaceState(null, '', 'reset.html');
+    history.replaceState(null, '', '/reset');
     form.hidden = false;
     form.addEventListener('submit', handleResetSubmit);
 });
@@ -53,7 +53,7 @@ async function handleResetSubmit(event) {
         }
 
         showToast('Password updated! Redirecting to log in...', 'success');
-        setTimeout(() => { window.location.href = 'auth.html'; }, 1500);
+        setTimeout(() => { window.location.href = '/login'; }, 1500);
     } catch (error) {
         showToast('Cannot reach the server. Check your connection.', 'error');
     } finally {

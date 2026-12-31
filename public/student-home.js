@@ -5,15 +5,15 @@ const PENDING_JOIN_KEY = 'pendingJoinCode';
 document.addEventListener('DOMContentLoaded', () => {
     const joinParam = (new URLSearchParams(window.location.search).get('join') || '').toUpperCase();
     if (/^[A-Z0-9]{4,10}$/.test(joinParam)) sessionStorage.setItem(PENDING_JOIN_KEY, joinParam);
-    if (joinParam) history.replaceState(null, '', 'student-home.html');
+    if (joinParam) history.replaceState(null, '', '/classes');
 
     const role = localStorage.getItem('role');
     const token = localStorage.getItem('token');
 
-    if (!token || !role) return window.location.href = 'auth.html';
+    if (!token || !role) return window.location.href = '/login';
     if (role === 'instructor') {
         sessionStorage.removeItem(PENDING_JOIN_KEY); // Join links are for students
-        return window.location.href = 'instructor-home.html';
+        return window.location.href = '/dashboard';
     }
 
     document.getElementById('welcome-message').textContent = `Welcome, Student!`;
@@ -68,7 +68,7 @@ function renderClasses(classes) {
     classes.forEach(c => {
         const card = document.createElement('div');
         card.className = 'class-card';
-        card.onclick = () => window.location.href = `student.html?classId=${c.class_id}`;
+        card.onclick = () => window.location.href = `/student?classId=${c.class_id}`;
         card.innerHTML = `
             <div class="class-card-header" style="display: flex; justify-content: space-between; align-items: flex-start; gap: 10px;">
                 <h3>${escapeHTML(c.class_name)}</h3>

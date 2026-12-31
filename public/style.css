@@ -17,13 +17,28 @@
     --border-color: #e5e7eb;
     --navbar-bg: #111827;
     --navbar-text: #ffffff;
-    --input-bg: #ffffff;
+    --input-bg: #f8fafc;
+    --input-border: #cbd5e1;
+    --placeholder: #6b7280;
     --heading-color: #111827;
     --muted-text: #6b7280;
     --primary-brand: #3498db;
     --primary-brand-hover: #2980b9;
     --active-btn-bg: #ebf5fb;
-    --pinned-bg: #fffdf7;
+    /* Pinned questions: indigo, so they stand apart from the primary blue */
+    --pinned-bg: #f5f7ff;
+    --pinned-border: #c7d2fe;
+    --pinned-accent: #4f46e5;
+    --pinned-pill-bg: #e0e7ff;
+    --pinned-pill-text: #3730a3;
+    /* Unselected day and tag buttons */
+    --chip-bg: #ffffff;
+    --chip-text: #7f8c8d;
+    --chip-border: 2px solid #cbd5e1;
+    --chip-hover-bg: var(--bg-color);
+    --chip-hover-border: #cbd5e1;
+    --chip-hover-text: #7f8c8d;
+    --scrollbar-thumb: #cbd5e1;
     --action-hover-bg: #f1f2f6;
     --action-text: #111827;
 }
@@ -35,13 +50,26 @@
     --border-color: #374151;
     --navbar-bg: #111827;
     --navbar-text: #f3f4f6;
-    --input-bg: #374151;
+    --input-bg: #111827;
+    --input-border: #526077;
+    --placeholder: #8494aa;
     --heading-color: #f3f4f6;
-    --muted-text: #9ca3af;
+    --muted-text: #94a3b8;
     --primary-brand: #3498db;
     --primary-brand-hover: #2980b9;
     --active-btn-bg: #1e3a8a;
-    --pinned-bg: #3b3522;
+    --pinned-bg: rgba(99, 102, 241, 0.10);
+    --pinned-border: rgba(129, 140, 248, 0.26);
+    --pinned-accent: #818cf8;
+    --pinned-pill-bg: rgba(99, 102, 241, 0.18);
+    --pinned-pill-text: #c7d2fe;
+    --chip-bg: #334155;
+    --chip-text: #cbd5e1;
+    --chip-border: 1px solid #64748b;
+    --chip-hover-bg: #475569;
+    --chip-hover-border: #94a3b8;
+    --chip-hover-text: #ffffff;
+    --scrollbar-thumb: #475569;
     --action-hover-bg: #374151;
     --action-text: #f3f4f6;
 }
@@ -110,7 +138,7 @@ input,
 select {
     background-color: var(--input-bg);
     color: var(--text-color);
-    border: 1px solid var(--border-color);
+    border: 1px solid var(--input-border);
     width: 100%;
     padding: 15px;
     border-radius: 8px;
@@ -118,6 +146,13 @@ select {
     /* Lets the user drag the text box down to make it bigger */
     font-size: 1em;
     margin-bottom: 15px;
+}
+
+input::placeholder,
+textarea::placeholder {
+    color: var(--placeholder);
+    opacity: 1;
+    /* Firefox fades placeholders by default */
 }
 
 textarea:focus,
@@ -333,7 +368,7 @@ select:focus {
 }
 
 .scrollable-feed::-webkit-scrollbar-thumb {
-    background-color: #cbd5e1;
+    background-color: var(--scrollbar-thumb);
     border-radius: 4px;
 }
 
@@ -350,11 +385,11 @@ select:focus {
 .tag-toggle {
     padding: 6px 15px;
     border-radius: 20px;
-    border: 2px solid #cbd5e1;
-    background: white;
+    border: var(--chip-border);
+    background: var(--chip-bg);
     cursor: pointer;
     font-weight: bold;
-    color: #7f8c8d;
+    color: var(--chip-text);
     transition: all 0.2s;
 }
 
@@ -399,8 +434,15 @@ select:focus {
 
 /* Add this right below your .tag-toggle rule! */
 .tag-toggle:hover {
-    background-color: var(--bg-color);
+    background-color: var(--chip-hover-bg);
+    border-color: var(--chip-hover-border);
+    color: var(--chip-hover-text);
     box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+}
+
+.tag-toggle:focus-visible {
+    outline: 2px solid var(--primary-brand);
+    outline-offset: 2px;
 }
 
 /* Make sure the colored tags get a slight brightness pop when hovered */
@@ -689,7 +731,7 @@ select:focus {
     width: 100%;
     padding: 12px;
     margin: 15px 0;
-    border: 1px solid #ccc;
+    border: 1px solid var(--input-border);
     border-radius: 6px;
     font-size: 1rem;
 }
@@ -731,10 +773,10 @@ select:focus {
     margin: 0 10px;
 }
 
-/* Clean, subtle logout button */
+/* Neutral outline logout button; red only shows on hover */
 .nav-logout-btn {
     background-color: transparent;
-    color: var(--muted-text);
+    color: var(--text-color);
     border: 1px solid var(--border-color);
     padding: 8px 16px;
     border-radius: 6px;
@@ -744,8 +786,97 @@ select:focus {
 }
 
 .nav-logout-btn:hover {
-    background-color: var(--action-hover-bg);
+    background-color: var(--danger-tint);
+    border-color: var(--danger-tint-border);
+    color: var(--danger-tint-text);
+}
+
+/* Solid destructive button: confirm dialogs and the Log Out confirmation.
+   The .modal-content variant wins over the .modal-content button rule. */
+.btn-danger,
+.modal-content .btn-danger {
+    background: var(--danger-btn-bg);
+    border-color: var(--danger-btn-bg);
+    color: var(--danger-btn-text);
+}
+
+.btn-danger:hover,
+.modal-content .btn-danger:hover {
+    background: var(--danger-btn-hover);
+    border-color: var(--danger-btn-hover);
+}
+
+.btn-danger:focus-visible {
+    outline: 2px solid var(--primary-brand);
+    outline-offset: 2px;
+}
+
+/* Log out confirmation (a native <dialog>, built in theme.js) */
+.logout-dialog {
+    width: calc(100% - 32px);
+    max-width: 380px;
+    margin: auto;
+    padding: 0;
+    background: var(--panel-bg);
+    color: var(--text-color);
+    border: 1px solid var(--border-color);
+    border-radius: 12px;
+    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.25);
+}
+
+.logout-dialog[open] {
+    animation: slideUp 0.2s ease-out;
+}
+
+.logout-dialog::backdrop {
+    background: rgba(0, 0, 0, 0.6);
+    backdrop-filter: blur(4px);
+}
+
+.logout-dialog-body {
+    padding: 28px;
+}
+
+.logout-dialog h3 {
     color: var(--heading-color);
+    font-size: 1.25rem;
+}
+
+.logout-dialog p {
+    color: var(--muted-text);
+    font-size: 0.95rem;
+}
+
+.logout-dialog-actions {
+    display: flex;
+    gap: 10px;
+    margin-top: 20px;
+}
+
+.logout-dialog-actions button {
+    flex: 1;
+    padding: 11px;
+    border-width: 1px;
+    border-style: solid;
+    border-radius: 8px;
+    font-size: 0.95rem;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.logout-dialog-actions button:focus-visible {
+    outline: 2px solid var(--primary-brand);
+    outline-offset: 2px;
+}
+
+.logout-cancel-btn {
+    border-color: var(--border-color);
+    background: var(--bg-color);
+    color: var(--text-color);
+}
+
+.logout-cancel-btn:hover {
+    background: var(--action-hover-bg);
 }
 
 /* Make the logo a clickable link */
@@ -975,8 +1106,8 @@ select:focus {
 
 .leave-class-btn:hover,
 .leave-class-btn:focus-visible {
-    color: #e74c3c;
-    border-color: #e74c3c;
+    color: var(--danger);
+    border-color: var(--danger);
 }
 
 /* Line up with the card's join-code badge (which has margin-top: 10px) */
@@ -1054,9 +1185,9 @@ select:focus {
 /* Phase 6: Pinned & Live Question Styles */
 .question-card.pinned,
 .feed-card.pinned {
-    border-left: 5px solid #f39c12;
+    border: 1px solid var(--pinned-border);
+    border-left: 3px solid var(--pinned-accent);
     background-color: var(--pinned-bg);
-    /* Fixed! */
 }
 
 .live-badge {
@@ -1114,9 +1245,9 @@ select:focus {
 }
 
 .action-btn.active-live {
-    background: #e74c3c;
-    color: white;
-    border-color: #e74c3c;
+    background: var(--danger-btn-bg);
+    color: var(--danger-btn-text);
+    border-color: var(--danger-btn-bg);
 }
 
 /* Better Form Focus Rings */
@@ -1284,15 +1415,33 @@ div {
     font-weight: 600;
     cursor: pointer;
     transition: all 0.2s ease;
-    background: transparent;
-    border: 2px solid var(--border-color);
-    color: var(--muted-text);
+    /* Neutral at rest and on hover: red clashes with the blue live banner */
+    background: #ffffff;
+    border: 1px solid #cbd5e1;
+    color: #334155;
 }
 
 .end-session-btn:hover {
-    background: var(--bg-color);
-    color: var(--heading-color);
-    border-color: var(--muted-text);
+    background: #f1f5f9;
+    border-color: #94a3b8;
+    color: #0f172a;
+}
+
+.end-session-btn:focus-visible {
+    outline: 2px solid var(--primary-brand);
+    outline-offset: 2px;
+}
+
+[data-theme="dark"] .end-session-btn {
+    background: rgba(15, 23, 42, 0.75);
+    border-color: rgba(148, 163, 184, 0.28);
+    color: #e2e8f0;
+}
+
+[data-theme="dark"] .end-session-btn:hover {
+    background: #334155;
+    border-color: rgba(148, 163, 184, 0.6);
+    color: #ffffff;
 }
 
 /* ========================================== */
@@ -1503,8 +1652,15 @@ div {
 :root {
     --brand-tint: rgba(52, 152, 219, 0.08);
     --brand-tint-border: rgba(52, 152, 219, 0.25);
-    --danger: #e74c3c;
-    --pin-color: #f39c12;
+    /* --danger: red text and icons. --danger-btn-*: solid destructive buttons.
+       --danger-tint-*: soft red hover surfaces. */
+    --danger: #dc2626;
+    --danger-btn-bg: #dc2626;
+    --danger-btn-hover: #b91c1c;
+    --danger-btn-text: #ffffff;
+    --danger-tint: rgba(220, 38, 38, 0.07);
+    --danger-tint-border: rgba(220, 38, 38, 0.3);
+    --danger-tint-text: #b91c1c;
     --radius-sm: 6px;
     --radius-md: 8px;
     --radius-lg: 12px;
@@ -1514,6 +1670,13 @@ div {
 [data-theme="dark"] {
     --brand-tint: rgba(52, 152, 219, 0.15);
     --brand-tint-border: rgba(52, 152, 219, 0.35);
+    --danger: #f87171;
+    --danger-btn-bg: #991b1b;
+    --danger-btn-hover: #b91c1c;
+    --danger-btn-text: #fef2f2;
+    --danger-tint: rgba(239, 68, 68, 0.16);
+    --danger-tint-border: rgba(248, 113, 113, 0.35);
+    --danger-tint-text: #fecaca;
 }
 
 /* Instructor page two-column layout */
@@ -1564,8 +1727,13 @@ div {
     padding: 25px;
     border-radius: var(--radius-lg);
     text-align: center;
-    border: 1px solid var(--primary-brand);
-    background: var(--brand-tint);
+    border: 1px solid rgba(37, 99, 235, 0.20);
+    background: rgba(37, 99, 235, 0.06);
+}
+
+[data-theme="dark"] .active-session-box {
+    background: rgba(37, 99, 235, 0.10);
+    border-color: rgba(59, 130, 246, 0.25);
 }
 
 .live-label {
@@ -1614,8 +1782,8 @@ div {
 }
 
 .form-input {
-    background: var(--bg-color);
-    border: 2px solid var(--border-color);
+    background: var(--input-bg);
+    border: 2px solid var(--input-border);
     margin-bottom: 0;
 }
 
@@ -1629,10 +1797,6 @@ div {
     display: flex;
     gap: 10px;
     align-items: center;
-}
-
-.time-range .form-input {
-    padding: 10px;
 }
 
 .time-range-sep {
@@ -1687,7 +1851,7 @@ div {
     gap: 8px;
 }
 
-/* Header-sized variant of .submit-btn.btn-inline (matches .sort-select height) */
+/* Header-sized variant of .submit-btn.btn-inline (matches .sort-trigger height) */
 .submit-btn.btn-inline.btn-compact {
     display: inline-flex;
     align-items: center;
@@ -1717,13 +1881,219 @@ div {
     display: none;
 }
 
-.sort-select {
-    width: auto;
-    padding: 8px 12px;
+/* Dropdowns: question sort + time pickers. Selectors use two classes to win over the
+   .modal-content button/input rules when a picker sits in the edit dialog. */
+.sort-control {
+    position: relative;
+    flex-shrink: 0;
+}
+
+.sort-control .sort-trigger,
+.time-picker .time-trigger {
+    display: inline-flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
     margin: 0;
+    background: var(--input-bg);
+    color: var(--text-color);
+    border: 1px solid var(--input-border);
     border-radius: var(--radius-md);
     cursor: pointer;
+    white-space: nowrap;
+    transition: border-color 0.2s;
+}
+
+.sort-control .sort-trigger {
+    padding: 8px 12px;
+    font-size: 0.9em;
     font-weight: 700;
+}
+
+.sort-control .sort-trigger:hover,
+.sort-control .sort-trigger[aria-expanded="true"],
+.time-picker .time-trigger:hover,
+.time-picker .time-trigger[aria-expanded="true"] {
+    border-color: var(--primary-brand);
+}
+
+.sort-control .sort-trigger:focus-visible,
+.time-picker .time-trigger:focus-visible {
+    outline: 2px solid var(--primary-brand);
+    outline-offset: 2px;
+}
+
+.dropdown-chevron {
+    transition: transform 0.2s;
+}
+
+[aria-expanded="true"] > .dropdown-chevron {
+    transform: rotate(180deg);
+}
+
+.dropdown-menu {
+    z-index: 60;
+    padding: 6px;
+    background: var(--panel-bg);
+    color: var(--text-color);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-lg);
+    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.18);
+}
+
+.dropdown-menu[hidden],
+.time-suggestions[hidden] {
+    display: none;
+}
+
+.dropdown-menu:focus,
+.time-options:focus {
+    outline: none;
+}
+
+.dropdown-menu .dropdown-option {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    margin: 0;
+    padding: 8px 12px;
+    background: transparent;
+    color: var(--text-color);
+    border: none;
+    border-radius: var(--radius-md);
+    font-size: 0.9rem;
+    font-weight: 500;
+    text-align: left;
+    white-space: nowrap;
+    cursor: pointer;
+}
+
+.dropdown-menu .dropdown-option:hover {
+    background: var(--action-hover-bg);
+}
+
+.dropdown-menu .dropdown-option:focus-visible {
+    outline: 2px solid var(--primary-brand);
+    outline-offset: -2px;
+}
+
+.dropdown-menu .dropdown-option[aria-selected="true"] {
+    background: var(--brand-tint);
+    color: var(--primary-brand);
+    font-weight: 700;
+}
+
+.sort-menu {
+    position: absolute;
+    top: calc(100% + 6px);
+    right: 0;
+    min-width: 100%;
+}
+
+.time-picker {
+    display: flex;
+    flex: 1;
+    min-width: 0;
+}
+
+.time-picker .time-trigger {
+    flex: 1;
+    min-width: 0;
+    padding: 10px 12px;
+    border-width: 2px;
+    font-size: 0.95rem;
+    font-weight: 500;
+}
+
+.time-picker .time-trigger.is-empty,
+.time-trigger svg {
+    color: var(--muted-text);
+}
+
+.time-trigger svg {
+    flex-shrink: 0;
+}
+
+.time-menu {
+    position: fixed;
+    /* top and left are set by initTimePicker() */
+    width: 210px;
+}
+
+.time-suggestions {
+    padding-bottom: 6px;
+    margin-bottom: 6px;
+    border-bottom: 1px solid var(--border-color);
+}
+
+.time-badge {
+    padding: 2px 8px;
+    border-radius: var(--radius-pill);
+    background: var(--brand-tint);
+    border: 1px solid var(--brand-tint-border);
+    color: var(--primary-brand);
+    font-size: 0.75rem;
+    font-weight: 700;
+}
+
+.time-options {
+    max-height: 190px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+    scrollbar-color: var(--muted-text) transparent;
+}
+
+.time-custom {
+    margin-top: 6px;
+    padding: 8px 6px 4px;
+    border-top: 1px solid var(--border-color);
+}
+
+.time-custom label {
+    display: block;
+    margin-bottom: 4px;
+    color: var(--muted-text);
+    font-size: 0.8rem;
+    font-weight: 700;
+}
+
+.time-custom-row {
+    display: flex;
+    gap: 6px;
+}
+
+.time-custom .time-custom-row input {
+    flex: 1;
+    width: auto;
+    min-width: 0;
+    margin: 0;
+    padding: 7px 10px;
+    border: 1px solid var(--input-border);
+    border-radius: var(--radius-md);
+    font-size: 0.9rem;
+}
+
+.time-custom .time-custom-set {
+    margin: 0;
+    padding: 7px 12px;
+    background: var(--primary-brand);
+    color: white;
+    border: none;
+    border-radius: var(--radius-md);
+    font-size: 0.9rem;
+    font-weight: 700;
+    cursor: pointer;
+}
+
+.time-custom .time-custom-set:hover {
+    background: var(--primary-brand-hover);
+}
+
+.time-custom-error {
+    color: var(--danger);
+    font-size: 0.8rem;
 }
 
 .filter-bar {
@@ -1863,7 +2233,10 @@ div {
 }
 
 .pinned-label {
-    color: var(--pin-color);
+    padding: 3px 10px;
+    border-radius: var(--radius-pill);
+    background: var(--pinned-pill-bg);
+    color: var(--pinned-pill-text);
     font-weight: 700;
     display: inline-flex;
     align-items: center;
@@ -1961,6 +2334,16 @@ div {
     list-style: none;
     margin: 0;
     padding: 0;
+}
+
+/* Long sidebar lists scroll in place instead of stretching the page */
+.sidebar-panel .schedule-list,
+.sidebar-panel .roster-list {
+    max-height: 240px;
+    overflow-y: auto;
+    padding-right: 6px;
+    scrollbar-width: thin;
+    scrollbar-color: var(--scrollbar-thumb) transparent;
 }
 
 .schedule-item {
@@ -2328,7 +2711,7 @@ div {
 .class-delete-btn:hover,
 .class-delete-btn:focus-visible {
     opacity: 1;
-    color: #e74c3c;
+    color: var(--danger);
 }
 
 /* ========================================== */
@@ -2614,8 +2997,22 @@ button.poll-option:disabled {
     list-style: none;
     margin: 0;
     padding: 0;
-    max-height: 260px;
-    overflow-y: auto;
+}
+
+.sidebar-panel .roster-filter {
+    margin-bottom: 8px;
+    padding: 8px 12px;
+    font-size: 0.85rem;
+}
+
+.roster-filter[hidden],
+.roster-item[hidden] {
+    display: none;
+}
+
+.sidebar-empty {
+    font-size: 0.85em;
+    color: var(--muted-text);
 }
 
 .roster-item {
@@ -2698,11 +3095,6 @@ button.poll-option:disabled {
     margin: 0;
 }
 
-#edit-schedule-form .time-range .form-input {
-    width: auto;
-    flex: 1;
-}
-
 /* .modal-content button makes every dialog button full-width, borderless and spaced out;
    the share and edit-schedule dialogs use regular inline buttons */
 .share-modal-content button,
@@ -2725,7 +3117,7 @@ button.poll-option:disabled {
 }
 
 #edit-schedule-form .tag-toggle {
-    border: 2px solid #cbd5e1;
+    border: var(--chip-border);
     padding: 6px 15px;
 }
 

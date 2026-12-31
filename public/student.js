@@ -113,7 +113,7 @@ function setSubmitEnabled(enabled) {
 document.addEventListener("DOMContentLoaded", () => {
     if (!classId) {
         showToast("No class selected!", "error");
-        setTimeout(() => (window.location.href = "student-home.html"), 1500);
+        setTimeout(() => (window.location.href = "/classes"), 1500);
         return;
     }
     loadClassDetails();
@@ -204,8 +204,7 @@ async function loadStudentFeed() {
         container.innerHTML = '<div class="skeleton-box skeleton-card"></div>'.repeat(3);
     }
 
-    const sortMode = document.getElementById("feed-sort-toggle")?.value === "recent" ? "recent" : "upvotes";
-    const result = await api(`/api/questions/${currentSessionId}?sort=${sortMode}`);
+    const result = await api(`/api/questions/${currentSessionId}?sort=${feedSort}`);
     if (requestId !== feedRequestId || !currentSessionId) return;
 
     if (!result.ok || !Array.isArray(result.data)) {
@@ -399,4 +398,4 @@ document.getElementById("question-form").addEventListener("submit", async (e) =>
     loadStudentFeed();
 });
 
-document.getElementById("feed-sort-toggle")?.addEventListener("change", loadStudentFeed);
+initSortControl(loadStudentFeed); // dropdown.js

@@ -229,16 +229,166 @@ function setBusy(button, busy) {
 }
 
 // ==========================================
+// TIME PICKERS (built on createDropdown from dropdown.js)
+// ==========================================
+// Each [data-time-picker] holds a hidden input with the value as 24-hour "HH:MM" and a button that
+// shows it as "1:22 PM". End pickers name their start input in data-start-input.
+const TIME_FIRST = 7 * 60;       // 7:00 AM
+const TIME_LAST = 21 * 60 + 30;  // 9:30 PM
+const TIME_STEP = 15;
+const CLASS_LENGTHS = [50, 75];  // Suggested end times, in minutes after the start
+const CLOCK_ICON = '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>';
+
+const toMinutes = (hhmm) => Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(3, 5));
+const toHHMM = (minutes) => `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`;
+
+// Reads a typed time: "1:22 PM", "1:22pm", "1 pm" or 24-hour "13:22".
+// Returns { value: "HH:MM" } or { error }.
+function parseTypedTime(text) {
+    const match = text.trim().match(/^(\d{1,2})(?::(\d{2}))?\s*(?:([ap])\.?m?\.?)?$/i);
+    const invalid = { error: 'Enter a time like 1:22 PM.' };
+    if (!match || (!match[2] && !match[3])) return invalid;
+    let hours = Number(match[1]);
+    const minutes = Number(match[2] || 0);
+    if (minutes > 59) return invalid;
+    if (match[3]) {
+        if (hours < 1 || hours > 12) return invalid;
+        hours = (hours % 12) + (match[3].toLowerCase() === 'p' ? 12 : 0);
+    } else {
+        if (hours > 23) return invalid;
+        if (hours >= 1 && hours <= 12) return { error: 'Add AM or PM.' }; // "1:22" could be either
+    }
+    return { value: toHHMM(hours * 60 + minutes) };
+}
+
+// Sets a picker's value ("HH:MM", or '' to clear) and updates its button
+function setTimeValue(input, value) {
+    const root = input.closest('[data-time-picker]');
+    const trigger = root.querySelector('.time-trigger');
+    const text = formatTime(value);
+    input.value = value;
+    trigger.innerHTML = `<span>${text || 'Set time'}</span>${CLOCK_ICON}`;
+    trigger.classList.toggle('is-empty', !text);
+    trigger.setAttribute('aria-label', `${root.dataset.label}: ${text || 'not set'}`);
+}
+
+function initTimePicker(root) {
+    const input = root.querySelector('input[type="hidden"]');
+    const trigger = root.querySelector('.time-trigger');
+    const startInput = root.dataset.startInput ? document.getElementById(root.dataset.startInput) : null;
+    const customId = `${input.id}-custom`;
+
+    const slots = [];
+    for (let m = TIME_FIRST; m <= TIME_LAST; m += TIME_STEP) slots.push(toHHMM(m));
+
+    root.insertAdjacentHTML('beforeend', `
+        <div class="dropdown-menu time-menu" role="dialog" aria-label="${root.dataset.label}" tabindex="-1" hidden>
+            <div class="time-suggestions" role="group" aria-label="Suggested end times" hidden></div>
+            <div class="time-options" role="listbox" aria-label="${root.dataset.label}" tabindex="-1">
+                ${slots.map(t => `<button type="button" class="dropdown-option" role="option" data-time="${t}" tabindex="-1">${formatTime(t)}</button>`).join('')}
+            </div>
+            <div class="time-custom">
+                <label for="${customId}">Custom time</label>
+                <div class="time-custom-row">
+                    <input type="text" id="${customId}" placeholder="1:22 PM" maxlength="10" autocomplete="off"
+                        aria-describedby="${customId}-error">
+                    <button type="button" class="time-custom-set">Set</button>
+                </div>
+                <small id="${customId}-error" class="time-custom-error" role="alert"></small>
+            </div>
+        </div>`);
+    const menu = root.querySelector('.time-menu');
+    const list = menu.querySelector('.time-options');
+    const suggestions = menu.querySelector('.time-suggestions');
+    const customInput = document.getElementById(customId);
+    const customError = document.getElementById(`${customId}-error`);
+
+    // Fixed position, so the edit dialog's scroll area can't cut the menu off
+    const place = () => {
+        const button = trigger.getBoundingClientRect();
+        const gap = 6;
+        const below = button.bottom + gap;
+        const fitsBelow = below + menu.offsetHeight <= document.documentElement.clientHeight - gap;
+        const top = fitsBelow ? below : button.top - gap - menu.offsetHeight;
+        const left = Math.min(button.left, document.documentElement.clientWidth - menu.offsetWidth - gap);
+        // An animated ancestor (.layout-container) makes "fixed" relative to itself instead of the
+        // screen, so measure where 0,0 really is and subtract it
+        menu.style.top = menu.style.left = '0px';
+        const origin = menu.getBoundingClientRect();
+        menu.style.top = `${Math.max(gap, Math.min(top, document.documentElement.clientHeight - menu.offsetHeight - gap)) - origin.top}px`;
+        menu.style.left = `${Math.max(gap, left) - origin.left}px`;
+    };
+
+    const renderSuggestions = () => {
+        const start = startInput?.value ? toMinutes(startInput.value) : null;
+        const ends = start === null ? [] : CLASS_LENGTHS.filter(length => start + length < 24 * 60);
+        suggestions.innerHTML = ends.map(length => {
+            const time = toHHMM(start + length);
+            return `<button type="button" class="dropdown-option time-suggestion" data-time="${time}" tabindex="-1"><span class="time-badge">+${length}m</span>${formatTime(time)}</button>`;
+        }).join('');
+        suggestions.hidden = ends.length === 0;
+        return ends.length ? start + ends[0] : null;
+    };
+
+    const dropdown = createDropdown(root, trigger, menu, () => {
+        const suggested = renderSuggestions();
+        const options = [...list.children];
+        options.forEach(o => o.setAttribute('aria-selected', String(o.dataset.time === input.value)));
+        const selected = options.find(o => o.dataset.time === input.value);
+        customInput.value = input.value && !selected ? formatTime(input.value) : ''; // e.g. 1:22 PM
+        customError.textContent = '';
+        place();
+
+        // Scroll to the current value, else the suggested end, else the start time
+        const target = input.value ? toMinutes(input.value) : suggested ?? (startInput?.value ? toMinutes(startInput.value) : TIME_FIRST);
+        const nearest = options.findLast(o => toMinutes(o.dataset.time) <= target) || options[0];
+        list.scrollTop = nearest.offsetTop - list.offsetTop;
+        const focusTarget = selected || (!input.value && suggestions.querySelector('button')) || nearest;
+        focusTarget.focus({ preventScroll: true });
+    });
+
+    const choose = (value) => {
+        setTimeValue(input, value);
+        dropdown.close(true);
+    };
+    const chooseCustom = () => {
+        const { value, error } = parseTypedTime(customInput.value);
+        if (value) return choose(value);
+        customError.textContent = error;
+        place();
+        customInput.focus();
+    };
+
+    menu.addEventListener('click', (event) => {
+        const option = event.target.closest('[data-time]');
+        if (option) choose(option.dataset.time);
+        else if (event.target.closest('.time-custom-set')) chooseCustom();
+    });
+    customInput.addEventListener('keydown', (event) => {
+        if (event.key !== 'Enter') return;
+        event.preventDefault(); // Don't submit the edit form
+        chooseCustom();
+    });
+    const follow = (event) => {
+        if (!menu.hidden && event.target !== list) place();
+    };
+    window.addEventListener('scroll', follow, true);
+    window.addEventListener('resize', follow);
+
+    setTimeValue(input, input.value);
+}
+
+// ==========================================
 // PAGE INIT
 // ==========================================
 document.addEventListener('DOMContentLoaded', async () => {
     const role = localStorage.getItem('role');
     const token = localStorage.getItem('token');
-    if (!token || role !== 'instructor') return window.location.href = 'auth.html';
+    if (!token || role !== 'instructor') return window.location.href = '/login';
 
     if (!classId) {
         showToast('No class selected!', 'error');
-        setTimeout(() => window.location.href = 'instructor-home.html', 1500);
+        setTimeout(() => window.location.href = '/dashboard', 1500);
         return;
     }
 
@@ -249,7 +399,8 @@ document.addEventListener('DOMContentLoaded', async () => {
         });
     });
 
-    document.getElementById('feed-sort-toggle')?.addEventListener('change', fetchQuestions);
+    initSortControl(fetchQuestions);
+    document.querySelectorAll('[data-time-picker]').forEach(initTimePicker);
     document.getElementById('export-csv-btn').addEventListener('click', exportSessionCsv);
     document.getElementById('start-session-btn').addEventListener('click', startSession);
     document.getElementById('schedule-session-btn').addEventListener('click', scheduleSession);
@@ -274,6 +425,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     document.getElementById('regenerate-code-btn').addEventListener('click', confirmRegenerateCode);
 
     // Roster
+    document.getElementById('roster-filter').addEventListener('input', filterRoster);
     document.getElementById('roster-container').addEventListener('click', (event) => {
         const button = event.target.closest('[data-remove-student]');
         if (button) confirmRemoveStudent(button);
@@ -533,11 +685,10 @@ async function fetchQuestions() {
     if (!activeSessionId) return;
     const container = document.getElementById('questions-container');
     const requestId = ++feedRequestId;
-    const sortMode = document.getElementById('feed-sort-toggle')?.value === 'recent' ? 'recent' : 'upvotes';
 
     if (!feedHasLoaded) showFeedSkeleton();
 
-    const result = await api(`/api/questions/${activeSessionId}?sort=${sortMode}`);
+    const result = await api(`/api/questions/${activeSessionId}?sort=${feedSort}`);
     if (requestId !== feedRequestId || !activeSessionId) return; // A newer refresh is in flight
 
     if (!result.ok || !Array.isArray(result.data)) {
@@ -875,8 +1026,8 @@ async function scheduleSession() {
 
         showToast(`Recurring schedule saved for ${formatDays(selectedDays.join(','))}!`, 'success');
         nameInput.value = '';
-        startInput.value = '';
-        endInput.value = '';
+        setTimeValue(startInput, '');
+        setTimeValue(endInput, '');
         document.querySelectorAll('#schedule-days .tag-toggle').forEach(btn => {
             btn.classList.remove('selected');
             btn.setAttribute('aria-pressed', 'false');
@@ -891,11 +1042,15 @@ async function scheduleSession() {
 // ==========================================
 // STUDENTS (ROSTER)
 // ==========================================
+const ROSTER_FILTER_MIN = 8; // Smaller classes don't need the filter box
+
 async function loadRoster() {
     const container = document.getElementById('roster-container');
     const count = document.getElementById('roster-count');
+    const filter = document.getElementById('roster-filter');
     const result = await api(`/api/classes/${encodeURIComponent(classId)}/students`);
     if (!result.ok || !Array.isArray(result.data)) {
+        filter.hidden = true;
         container.innerHTML = `
             <div class="inline-error">
                 <p>${escapeHTML(errorMessage(result, "Couldn't load students."))}</p>
@@ -906,6 +1061,8 @@ async function loadRoster() {
     }
 
     count.textContent = `(${result.data.length})`;
+    filter.hidden = result.data.length < ROSTER_FILTER_MIN;
+    if (filter.hidden) filter.value = '';
     if (result.data.length === 0) {
         container.innerHTML = '<div class="empty-state compact"><p>No students yet. Share the join code or QR code.</p></div>';
         return;
@@ -919,7 +1076,20 @@ async function loadRoster() {
                     data-name="${escapeHTML(name)}" aria-label="Remove ${escapeHTML(name)} from the class"
                     title="Remove from class">${ICONS.trash}</button>
             </li>`;
-    }).join('')}</ul>`;
+    }).join('')}</ul>
+        <p id="roster-no-match" class="sidebar-empty" role="status"></p>`;
+    filterRoster(); // Keeps the filter applied when the list reloads, e.g. after removing someone
+}
+
+// Shows only the students whose name or email contains the filter text
+function filterRoster() {
+    const query = document.getElementById('roster-filter').value.trim().toLowerCase();
+    const items = [...document.querySelectorAll('.roster-item')];
+    items.forEach(item => {
+        item.hidden = !item.querySelector('.roster-name').textContent.toLowerCase().includes(query);
+    });
+    const noMatch = document.getElementById('roster-no-match');
+    if (noMatch) noMatch.textContent = items.every(item => item.hidden) ? 'No students match.' : '';
 }
 
 function confirmRemoveStudent(button) {
@@ -949,8 +1119,8 @@ function openEditSchedule(scheduleId) {
     if (!s) return;
     editingScheduleId = s.session_id;
     document.getElementById('edit-schedule-name').value = s.session_name;
-    document.getElementById('edit-schedule-start').value = String(s.start_time || '').slice(0, 5);
-    document.getElementById('edit-schedule-end').value = String(s.end_time || '').slice(0, 5);
+    setTimeValue(document.getElementById('edit-schedule-start'), String(s.start_time || '').slice(0, 5));
+    setTimeValue(document.getElementById('edit-schedule-end'), String(s.end_time || '').slice(0, 5));
     const days = String(s.recurring_days || '').split(',');
     document.querySelectorAll('#edit-schedule-days .tag-toggle').forEach(btn => {
         const on = days.includes(btn.dataset.value);
@@ -977,6 +1147,7 @@ async function saveSchedule(event) {
         recurring_days: days.join(',')
     };
     if (days.length === 0) return showToast('Select at least one day.', 'error');
+    if (!body.start_time || !body.end_time) return showToast('Choose a start and end time.', 'error');
     if (body.end_time <= body.start_time) return showToast('End time must be after start time.', 'error');
 
     const button = document.getElementById('save-schedule-btn');

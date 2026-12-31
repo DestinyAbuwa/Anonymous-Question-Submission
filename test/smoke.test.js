@@ -8,6 +8,7 @@
 const { describe, it, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const { spawn } = require('node:child_process');
+const fs = require('node:fs');
 const path = require('node:path');
 const mysql = require('mysql2/promise');
 const jwt = require('jsonwebtoken');
@@ -129,6 +130,30 @@ describe('health', () => {
         const res = await api('/healthz');
         assert.equal(res.status, 200);
         assert.equal(res.data.database, 'up');
+    });
+
+    it('serves pages at clean URLs and redirects the old .html paths', async () => {
+        const pages = {
+            '/login': 'auth.html',
+            '/reset': 'reset.html',
+            '/dashboard': 'instructor-home.html',
+            '/instructor': 'instructor.html',
+            '/classes': 'student-home.html',
+            '/student': 'student.html'
+        };
+        for (const [clean, file] of Object.entries(pages)) {
+            const page = await fetch(`${BASE}${clean}?classId=1`, { redirect: 'manual' });
+            assert.equal(page.status, 200, clean);
+            assert.match(page.headers.get('content-type'), /text\/html/);
+            assert.equal(await page.text(), fs.readFileSync(path.join(ROOT, 'public', file), 'utf8'), clean);
+
+            const old = await fetch(`${BASE}/${file}?classId=1&token=a%20b`, { redirect: 'manual' });
+            assert.equal(old.status, 301, file);
+            assert.equal(old.headers.get('location'), `${clean}?classId=1&token=a%20b`);
+        }
+        const home = await fetch(`${BASE}/index.html`, { redirect: 'manual' });
+        assert.equal(home.status, 301);
+        assert.equal(home.headers.get('location'), '/');
     });
 
     it('sends security headers with a strict CSP', async () => {
@@ -470,7 +495,7 @@ describe('moderation, class management and polls', () => {
 
         const redirect = await fetch(`${BASE}/join/${ctx.joinCode.toLowerCase()}`, { redirect: 'manual' });
         assert.equal(redirect.status, 302);
-        assert.equal(redirect.headers.get('location'), `/student-home.html?join=${ctx.joinCode}`);
+        assert.equal(redirect.headers.get('location'), `/classes?join=${ctx.joinCode}`);
     });
 
     it('regenerates the join code so the old one stops working', async () => {
@@ -579,7 +604,7 @@ describe('password reset', () => {
         // With SMTP disabled the server prints the email; pull the link from its output
         let token;
         await waitFor(() => {
-            token = serverOutput.slice(before).match(/reset\.html\?token=([a-f0-9]{64})/)?.[1];
+            token = serverOutput.slice(before).match(/\/reset\?token=([a-f0-9]{64})/)?.[1];
             return Boolean(token);
         }, 5000, 'the reset email to be printed');
 

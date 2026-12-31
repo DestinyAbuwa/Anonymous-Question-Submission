@@ -5,17 +5,18 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Live Session - ClassQ&A</title>
-    <link rel="stylesheet" href="style.css">
+    <link rel="stylesheet" href="/style.css">
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg">
     <script src="/socket.io/socket.io.js"></script>
-    <script src="theme.js"></script>
+    <script src="/theme.js"></script>
 </head>
 
 <body>
     <nav class="navbar">
-        <a href="index.html" class="nav-logo-link">Class<span>Q&A</span></a>
+        <a href="/" class="nav-logo-link">Class<span>Q&A</span></a>
 
         <div class="nav-links">
-            <a href="instructor-home.html">My Dashboard</a>
+            <a href="/dashboard">My Dashboard</a>
 
             <button id="theme-toggle" class="theme-btn" aria-label="Toggle dark mode"></button>
             <div class="nav-divider"></div>
@@ -141,9 +142,15 @@
                                 <button class="tag-toggle" type="button" data-value="F" aria-pressed="false">F</button>
                             </div>
                             <div class="time-range">
-                                <input type="time" id="session-start-time" class="form-input" aria-label="Start time">
+                                <div class="time-picker" data-time-picker data-label="Start time">
+                                    <input type="hidden" id="session-start-time" autocomplete="off">
+                                    <button type="button" class="time-trigger" aria-haspopup="dialog" aria-expanded="false"></button>
+                                </div>
                                 <span class="time-range-sep">to</span>
-                                <input type="time" id="session-end-time" class="form-input" aria-label="End time">
+                                <div class="time-picker" data-time-picker data-label="End time" data-start-input="session-start-time">
+                                    <input type="hidden" id="session-end-time" autocomplete="off">
+                                    <button type="button" class="time-trigger" aria-haspopup="dialog" aria-expanded="false"></button>
+                                </div>
                             </div>
                         </div>
 
@@ -206,10 +213,24 @@
                             </svg>
                             Export CSV
                         </button>
-                        <select id="feed-sort-toggle" class="sort-select" aria-label="Sort questions">
-                            <option value="upvotes">Top Voted</option>
-                            <option value="recent">Most Recent</option>
-                        </select>
+                        <div class="sort-control" id="feed-sort">
+                            <button type="button" id="feed-sort-toggle" class="sort-trigger" aria-haspopup="listbox"
+                                aria-expanded="false" aria-controls="feed-sort-menu" aria-label="Sort questions: Top Voted">
+                                <span id="feed-sort-label">Top Voted</span>
+                                <svg class="dropdown-chevron" xmlns="http://www.w3.org/2000/svg" width="16" height="16"
+                                    viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                                    stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                    <path d="m6 9 6 6 6-6" />
+                                </svg>
+                            </button>
+                            <div id="feed-sort-menu" class="dropdown-menu sort-menu" role="listbox"
+                                aria-label="Sort questions" tabindex="-1" hidden>
+                                <button type="button" class="dropdown-option" role="option" data-sort="upvotes"
+                                    aria-selected="true" tabindex="-1">Top Voted</button>
+                                <button type="button" class="dropdown-option" role="option" data-sort="recent"
+                                    aria-selected="false" tabindex="-1">Most Recent</button>
+                            </div>
+                        </div>
                     </div>
                 </div>
 
@@ -234,6 +255,8 @@
             <section class="panel sidebar-panel">
                 <h3>Students <span id="roster-count" class="sidebar-count"></span></h3>
                 <p class="sidebar-hint">Who has joined. Questions stay anonymous.</p>
+                <input type="search" id="roster-filter" class="roster-filter" placeholder="Filter students"
+                    aria-label="Filter students by name or email" autocomplete="off" hidden>
                 <div id="roster-container"></div>
             </section>
 
@@ -280,9 +303,15 @@
                 <button class="tag-toggle" type="button" data-value="F" aria-pressed="false">F</button>
             </div>
             <div class="time-range" style="margin-top: 12px;">
-                <input type="time" id="edit-schedule-start" class="form-input" aria-label="Start time" required>
+                <div class="time-picker" data-time-picker data-label="Start time">
+                    <input type="hidden" id="edit-schedule-start" autocomplete="off">
+                    <button type="button" class="time-trigger" aria-haspopup="dialog" aria-expanded="false"></button>
+                </div>
                 <span class="time-range-sep">to</span>
-                <input type="time" id="edit-schedule-end" class="form-input" aria-label="End time" required>
+                <div class="time-picker" data-time-picker data-label="End time" data-start-input="edit-schedule-start">
+                    <input type="hidden" id="edit-schedule-end" autocomplete="off">
+                    <button type="button" class="time-trigger" aria-haspopup="dialog" aria-expanded="false"></button>
+                </div>
             </div>
             <small class="poll-form-hint">Changes apply from the next meeting. A meeting that's live now keeps its
                 current end time.</small>
@@ -301,15 +330,16 @@
             <div style="display: flex; gap: 10px; margin-top: 20px;">
                 <button type="button" id="confirm-cancel-btn"
                     style="color: var(--text-color); flex: 1; padding: 10px; background: var(--bg-color); border: 1px solid var(--border-color); cursor: pointer;">Cancel</button>
-                <button type="button" id="confirm-yes-btn"
-                    style="flex: 1; padding: 10px; background: #e74c3c; color: white; border: none; cursor: pointer;">Yes,
+                <button type="button" id="confirm-yes-btn" class="btn-danger"
+                    style="flex: 1; padding: 10px; cursor: pointer;">Yes,
                     Delete</button>
             </div>
         </div>
     </div>
 
-    <script src="polls.js"></script>
-    <script src="instructor.js"></script>
+    <script src="/polls.js"></script>
+    <script src="/dropdown.js"></script>
+    <script src="/instructor.js"></script>
 </body>
 
 </html>
