@@ -1,4 +1,5 @@
 require('dotenv').config();
+const path = require('path');
 const express = require('express');
 const cors = require('cors');
 const pool = require('./config/db');
@@ -91,7 +92,36 @@ app.use(helmet({
 }));
 app.use(cors(corsOptions));
 app.use(express.json({ limit: '20kb' }));
-app.use(express.static('public'));
+
+// ==========================================
+// PAGES (clean URLs, no .html)
+// ==========================================
+const PUBLIC_DIR = path.join(__dirname, 'public');
+const PAGES = {
+    '/login': 'auth.html',
+    '/reset': 'reset.html',
+    '/dashboard': 'instructor-home.html',
+    '/instructor': 'instructor.html',
+    '/classes': 'student-home.html',
+    '/student': 'student.html'
+};
+
+// Old links (/student.html?classId=1, emailed /reset.html?token=...) move to the clean URL with
+// their query string. Must stay above express.static, which would serve the .html file itself.
+function redirectOldPage(oldPath, cleanPath) {
+    app.get(oldPath, (req, res) => {
+        const queryStart = req.originalUrl.indexOf('?');
+        res.redirect(301, cleanPath + (queryStart === -1 ? '' : req.originalUrl.slice(queryStart)));
+    });
+}
+
+for (const [cleanPath, file] of Object.entries(PAGES)) {
+    app.get(cleanPath, (req, res) => res.sendFile(file, { root: PUBLIC_DIR }));
+    redirectOldPage(`/${file}`, cleanPath);
+}
+redirectOldPage('/index.html', '/');
+
+app.use(express.static(PUBLIC_DIR));
 
 // ==========================================
 // RATE LIMITERS
@@ -1074,8 +1104,8 @@ app.delete('/api/classes/:classId/enrollment', authenticateToken, async (req, re
 // Short link for projecting: /join/ABC123 -> student dashboard, which joins (after login if needed)
 app.get('/join/:code', (req, res) => {
     const code = String(req.params.code || '').toUpperCase();
-    if (!/^[A-Z0-9]{4,10}$/.test(code)) return res.redirect(302, '/student-home.html');
-    res.redirect(302, `/student-home.html?join=${code}`);
+    if (!/^[A-Z0-9]{4,10}$/.test(code)) return res.redirect(302, '/classes');
+    res.redirect(302, `/classes?join=${code}`);
 });
 
 // The class's join link and a QR code of it (SVG data URL, allowed by the CSP's img-src data:)
@@ -1365,7 +1395,7 @@ app.post('/api/reset-password', passwordResetLimiter, async (req, res) => {
             if (!APP_URL) {
                 console.warn('⚠️  Password reset requested but APP_URL is not set; no email sent.');
             } else {
-                const link = `${APP_URL}/reset.html?token=${resetToken}`;
+                const link = `${APP_URL}/reset?token=${resetToken}`;
                 sendPasswordResetEmail(email, link).catch((err) => {
                     console.error('❌ Failed to send password reset email:', err.message);
                 });

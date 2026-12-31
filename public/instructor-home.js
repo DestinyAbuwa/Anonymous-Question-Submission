@@ -4,13 +4,13 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // 1. Basic Auth Guard
     if (!token || !role) {
-        window.location.href = 'auth.html';
+        window.location.href = '/login';
         return;
     }
 
     // 2. Role Enforcement (If they are a student, send them to the correct hub)
     if (role === 'student') {
-        window.location.href = 'student-home.html';
+        window.location.href = '/classes';
         return;
     }
 
@@ -133,7 +133,7 @@ function renderClasses(classes, activeSessionMap = {}) {
             `;
         } else {
             // Default click behavior for cards without active sessions
-            card.onclick = () => window.location.href = `instructor.html?classId=${c.class_id}`;
+            card.onclick = () => window.location.href = `/instructor?classId=${c.class_id}`;
         }
 
         cardContent += '</div>';
@@ -167,7 +167,7 @@ function handleClassGridClick(event) {
     if (!Number.isInteger(id) || id <= 0) return;
 
     if (button.dataset.action === 'delete-class') deleteClass(id);
-    else if (button.dataset.action === 'open-class') window.location.href = `instructor.html?classId=${id}`;
+    else if (button.dataset.action === 'open-class') window.location.href = `/instructor?classId=${id}`;
 }
 
 // Modal Logic

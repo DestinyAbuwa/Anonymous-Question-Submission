@@ -5,16 +5,17 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Student Q&A Dashboard</title>
-    <link rel="stylesheet" href="style.css">
+    <link rel="stylesheet" href="/style.css">
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg">
     <script src="/socket.io/socket.io.js"></script>
-    <script src="theme.js"></script>
+    <script src="/theme.js"></script>
 </head>
 
 <body>
     <nav class="navbar">
-        <a href="index.html" class="nav-logo-link">Class<span>Q&A</span></a>
+        <a href="/" class="nav-logo-link">Class<span>Q&A</span></a>
         <div class="nav-links">
-            <a href="student-home.html">My Dashboard</a>
+            <a href="/classes">My Dashboard</a>
             <button id="theme-toggle" class="theme-btn"></button>
             <div class="nav-divider"></div>
             <button type="button" data-action="logout" class="nav-logout-btn">Log Out</button>
@@ -80,10 +81,24 @@
                         <p class="subtitle" style="margin-bottom: 0; margin-top: 5px;">Upvote questions you want
                             answered.</p>
                     </div>
-                    <select id="feed-sort-toggle" class="sort-select" aria-label="Sort questions">
-                        <option value="upvotes">Top Voted</option>
-                        <option value="recent">Most Recent</option>
-                    </select>
+                    <div class="sort-control" id="feed-sort">
+                        <button type="button" id="feed-sort-toggle" class="sort-trigger" aria-haspopup="listbox"
+                            aria-expanded="false" aria-controls="feed-sort-menu" aria-label="Sort questions: Top Voted">
+                            <span id="feed-sort-label">Top Voted</span>
+                            <svg class="dropdown-chevron" xmlns="http://www.w3.org/2000/svg" width="16" height="16"
+                                viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                                stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                <path d="m6 9 6 6 6-6" />
+                            </svg>
+                        </button>
+                        <div id="feed-sort-menu" class="dropdown-menu sort-menu" role="listbox"
+                            aria-label="Sort questions" tabindex="-1" hidden>
+                            <button type="button" class="dropdown-option" role="option" data-sort="upvotes"
+                                aria-selected="true" tabindex="-1">Top Voted</button>
+                            <button type="button" class="dropdown-option" role="option" data-sort="recent"
+                                aria-selected="false" tabindex="-1">Most Recent</button>
+                        </div>
+                    </div>
                 </div>
                 <div id="student-feed-container" class="scrollable-feed">
                     <div class="skeleton-box skeleton-card"></div>
@@ -103,15 +118,16 @@
             <div style="display: flex; gap: 10px; margin-top: 20px;">
                 <button type="button" id="confirm-cancel-btn"
                     style="color: var(--text-color); flex: 1; padding: 10px; background: var(--bg-color); border: 1px solid var(--border-color); cursor: pointer;">Cancel</button>
-                <button type="button" id="confirm-yes-btn"
-                    style="flex: 1; padding: 10px; background: #e74c3c; color: white; border: none; cursor: pointer;">Yes,
+                <button type="button" id="confirm-yes-btn" class="btn-danger"
+                    style="flex: 1; padding: 10px; cursor: pointer;">Yes,
                     Delete</button>
             </div>
         </div>
     </div>
 
-    <script src="polls.js"></script>
-    <script src="student.js"></script>
+    <script src="/polls.js"></script>
+    <script src="/dropdown.js"></script>
+    <script src="/student.js"></script>
 </body>
 
 </html>

@@ -106,18 +106,44 @@ const AUTH_KEYS = ['token', 'role', 'userId', 'name'];
 
 // Every page's "Log Out" button is marked data-action="logout" (no inline onclick, for the CSP)
 document.addEventListener('click', (event) => {
-    if (event.target.closest('[data-action="logout"]')) logout();
+    if (event.target.closest('[data-action="logout"]')) confirmLogout();
 });
+
+// Asks before logging out. A native <dialog> opened with showModal() handles Escape, keeps Tab
+// inside the dialog, and gives focus back to the Log Out button when it closes.
+function confirmLogout() {
+    let dialog = document.getElementById('logout-dialog');
+    if (!dialog) {
+        document.body.insertAdjacentHTML('beforeend', `
+            <dialog id="logout-dialog" class="logout-dialog" aria-labelledby="logout-dialog-title" aria-describedby="logout-dialog-text">
+                <div class="logout-dialog-body">
+                    <h3 id="logout-dialog-title">Log out of ClassQ&amp;A?</h3>
+                    <p id="logout-dialog-text">You'll need to log in again to get back to your classes.</p>
+                    <div class="logout-dialog-actions">
+                        <button type="button" class="logout-cancel-btn" data-logout-cancel>Cancel</button>
+                        <button type="button" class="btn-danger" data-logout-confirm>Log Out</button>
+                    </div>
+                </div>
+            </dialog>`);
+        dialog = document.getElementById('logout-dialog');
+        dialog.addEventListener('click', (event) => {
+            if (event.target.closest('[data-logout-confirm]')) return logout();
+            // The body fills the dialog, so a click on the dialog itself is a click on the backdrop
+            if (event.target === dialog || event.target.closest('[data-logout-cancel]')) dialog.close();
+        });
+    }
+    if (!dialog.open) dialog.showModal();
+}
 
 function logout() {
     AUTH_KEYS.forEach(key => localStorage.removeItem(key));
-    window.location.href = 'index.html';
+    window.location.href = '/';
 }
 
 // Clears the stored login and sends the user to the login page with an "expired" notice
 window.redirectToLogin = function () {
     AUTH_KEYS.forEach(key => localStorage.removeItem(key));
-    if (!window.location.pathname.endsWith('auth.html')) window.location.href = 'auth.html?expired=1';
+    if (!/^\/login\/?$/.test(window.location.pathname)) window.location.href = '/login?expired=1';
 };
 
 // Any authenticated API call that comes back 401 means the token expired or was revoked.

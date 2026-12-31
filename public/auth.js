@@ -4,7 +4,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const params = new URLSearchParams(window.location.search);
     if (params.get('expired') === '1') {
         showToast('Your session expired. Please log in again.', 'info');
-        history.replaceState(null, '', 'auth.html'); // Don't re-show it on refresh
+        history.replaceState(null, '', '/login'); // Don't re-show it on refresh
     }
     // Arrived from a class join link (saved by student-home.js): joined right after logging in
     const pendingJoin = sessionStorage.getItem('pendingJoinCode');
@@ -84,9 +84,9 @@ async function handleAuth(url, bodyData) {
                 const role = String(data.role).toLowerCase();
                 if (role === 'instructor') {
                     sessionStorage.removeItem('pendingJoinCode'); // Join links are for students
-                    window.location.href = 'instructor-home.html';
+                    window.location.href = '/dashboard';
                 } else {
-                    window.location.href = 'student-home.html';
+                    window.location.href = '/classes';
                 }
             }, 500);
         } else {

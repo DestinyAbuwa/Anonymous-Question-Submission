@@ -5,7 +5,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const role = localStorage.getItem('role');
 
     if (token && role) {
-        const dashboardUrl = role === 'instructor' ? 'instructor-home.html' : 'student-home.html';
+        const dashboardUrl = role === 'instructor' ? '/dashboard' : '/classes';
         const navBtn = document.getElementById('nav-login-btn');
         navBtn.textContent = 'Go to Dashboard';
         navBtn.href = dashboardUrl;

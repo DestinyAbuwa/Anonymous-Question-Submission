@@ -5,14 +5,15 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Instructor Dashboard - ClassQ&A</title>
-    <link rel="stylesheet" href="style.css">
-    <script src="theme.js"></script>
+    <link rel="stylesheet" href="/style.css">
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+    <script src="/theme.js"></script>
 </head>
 
 <body>
     <nav class="navbar">
-        <!-- Links back to index.html -->
-        <a href="index.html" class="nav-logo-link">Class<span>Q&A</span></a>
+        <!-- Links back to the home page -->
+        <a href="/" class="nav-logo-link">Class<span>Q&A</span></a>
 
         <div class="nav-links">
 
@@ -63,14 +64,14 @@
             <div style="display: flex; gap: 10px; margin-top: 20px;">
                 <button type="button" id="confirm-cancel-btn"
                     style="color: var(--text-color); flex: 1; padding: 10px; background: var(--bg-color); border: 1px solid var(--border-color); cursor: pointer;">Cancel</button>
-                <button id="confirm-yes-btn"
-                    style="flex: 1; padding: 10px; background: #e74c3c; color: white; border: none; cursor: pointer;">Yes,
+                <button id="confirm-yes-btn" class="btn-danger"
+                    style="flex: 1; padding: 10px; cursor: pointer;">Yes,
                     Delete</button>
             </div>
         </div>
     </div>
 
-    <script src="instructor-home.js"></script>
+    <script src="/instructor-home.js"></script>
 </body>
 
 </html>
