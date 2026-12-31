@@ -8,7 +8,9 @@
   },
   "scripts": {
     "start": "node server.js",
+    "start:hosted": "npm run db:setup && node server.js",
     "dev": "nodemon server.js",
+    "db:setup": "node scripts/setup-db.js",
     "db:init": "node scripts/init-db.js",
     "db:migrate": "node scripts/migrate-db.js",
     "test": "node --test"
