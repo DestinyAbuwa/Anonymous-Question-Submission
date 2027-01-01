@@ -1,0 +1,54 @@
+# The full app for local use:  docker compose up --build  ->  http://localhost:4000
+#
+# Compose also reads a .env file in this folder. Only the ${...} variables below can come from it;
+# the DB_* settings are fixed here so a .env that points at another database is never used.
+
+name: classqa
+
+services:
+  app:
+    build: .
+    init: true
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:4000:4000" # This computer only, because the defaults below are not secret
+    environment:
+      # "production" upgrades page assets to https, which plain http://localhost can't serve
+      NODE_ENV: development
+      PORT: "4000"
+      APP_URL: http://localhost:4000
+      JWT_SECRET: ${JWT_SECRET:-local-docker-only-secret-do-not-use-in-production}
+      INSTRUCTOR_SIGNUP_CODE: ${INSTRUCTOR_SIGNUP_CODE:-}
+      TZ: ${TZ:-America/Chicago}
+      DB_HOST: db
+      DB_PORT: "3306"
+      DB_USER: classqa
+      DB_PASSWORD: classqa
+      DB_NAME: classqa
+      DB_SSL: "false"
+
+  db:
+    image: mysql:8.0
+    restart: unless-stopped
+    environment:
+      MYSQL_DATABASE: classqa
+      MYSQL_USER: classqa
+      MYSQL_PASSWORD: classqa
+      MYSQL_RANDOM_ROOT_PASSWORD: "yes"
+    # No published port: only the app container can reach it, and it can't clash with a local MySQL
+    volumes:
+      - db-data:/var/lib/mysql
+    healthcheck:
+      # 127.0.0.1 forces TCP. MySQL's temporary first-run server only accepts socket connections,
+      # so this can't pass before the real server is up.
+      test: ["CMD-SHELL", "MYSQL_PWD=$$MYSQL_PASSWORD mysql -h 127.0.0.1 -u $$MYSQL_USER -e 'SELECT 1' $$MYSQL_DATABASE"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 60s
+
+volumes:
+  db-data:

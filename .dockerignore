@@ -1,0 +1,29 @@
+# Installed fresh inside the image
+node_modules
+
+# Secrets: pass these at runtime, never bake them into an image
+.env
+.env.*
+*.pem
+
+# Version control and editor files
+.git
+.gitignore
+.github
+.vscode
+.idea
+
+# Tests and their output
+test
+test-support
+coverage
+.nyc_output
+*.lcov
+
+# Logs, docs and Docker's own files
+logs
+*.log
+*.md
+Dockerfile
+.dockerignore
+docker-compose*.yml

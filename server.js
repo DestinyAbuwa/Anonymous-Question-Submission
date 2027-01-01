@@ -273,8 +273,13 @@ io.on('connection', (socket) => {
         const id = toId(sessionId);
         if (!id) return;
         try {
-            // Only the class's instructor or enrolled students may listen to a session
-            if (!(await canAccessSession(id, socket.user.user_id))) return;
+            // Only the class's instructor or enrolled students may listen to a session.
+            // Checked again if the user was evicted from a class meanwhile: the answer may be stale.
+            let evictions;
+            do {
+                evictions = socket.evictions;
+                if (!(await canAccessSession(id, socket.user.user_id))) return;
+            } while (evictions !== socket.evictions);
         } catch (error) {
             console.error('❌ Error checking session access for socket:', error);
             return;
@@ -298,6 +303,33 @@ io.on('connection', (socket) => {
         }
     });
 });
+
+// Takes a user who was removed from (or left) a class out of its live rooms in every open tab,
+// so question previews and other events stop right away. Call after the enrollment is deleted.
+async function evictFromClass(classId, userId) {
+    try {
+        // Still allowed in, e.g. an instructor who had also joined their own class as a student
+        if (await canAccessClass(classId, userId)) return;
+        const [sessions] = await pool.execute('SELECT session_id FROM Sessions WHERE class_id = ?', [classId]);
+
+        // No awaits from here on, so a joinSession in progress sees either all of this or none of it
+        const sockets = [...io.sockets.sockets.values()].filter(s => s.user.user_id === userId);
+        for (const socket of sockets) {
+            socket.evictions = (socket.evictions || 0) + 1;
+            socket.leave(classRoom(classId));
+        }
+        for (const { session_id } of sessions) {
+            const roomName = room(session_id);
+            const present = sockets.filter(s => s.rooms.has(roomName));
+            if (present.length === 0) continue;
+            for (const socket of present) socket.leave(roomName);
+            io.to(roomName).emit('participantCount', io.sockets.adapter.rooms.get(roomName)?.size || 0);
+        }
+    } catch (error) {
+        // The enrollment is already gone, so the request itself still succeeded
+        console.error('❌ Error removing sockets from class rooms:', error);
+    }
+}
 
 // ==========================================
 // MIDDLEWARE: Advanced Profanity Filter
@@ -832,6 +864,7 @@ app.post('/api/questions/:questionId/upvote', authenticateToken, upvoteLimiter, 
     const user_id = req.user.user_id;
     if (!questionId) return res.status(400).json({ error: 'Invalid question.' });
 
+    let connection;
     try {
         // Fetch the session_id so we know which room to broadcast to
         const [qData] = await pool.execute("SELECT session_id FROM Questions WHERE question_id = ? AND status <> 'Rejected'", [questionId]);
@@ -842,23 +875,33 @@ app.post('/api/questions/:questionId/upvote', authenticateToken, upvoteLimiter, 
             return res.status(403).json({ error: 'You are not enrolled in this class.' });
         }
 
-        const [existingUpvote] = await pool.execute(
+        // Lock the question so its votes are handled one at a time: two clicks at the same moment
+        // could otherwise both try to add a vote (duplicate key) or deadlock, and fail with a 500
+        connection = await pool.getConnection();
+        await connection.beginTransaction();
+        await connection.execute('SELECT 1 FROM Questions WHERE question_id = ? FOR UPDATE', [questionId]);
+
+        const [existingUpvote] = await connection.execute(
             `SELECT 1 FROM Interactions WHERE question_id = ? AND user_id = ? AND interaction_type = 'Upvote'`,
             [questionId, user_id]
         );
+        const hadUpvote = existingUpvote.length > 0;
+        await connection.execute(
+            hadUpvote
+                ? `DELETE FROM Interactions WHERE question_id = ? AND user_id = ? AND interaction_type = 'Upvote'`
+                : `INSERT INTO Interactions (question_id, user_id, interaction_type) VALUES (?, ?, 'Upvote')`,
+            [questionId, user_id]
+        );
+        await connection.commit();
 
-        if (existingUpvote.length > 0) {
-            await pool.execute(`DELETE FROM Interactions WHERE question_id = ? AND user_id = ? AND interaction_type = 'Upvote'`, [questionId, user_id]);
-            io.to(room(sessionId)).emit('updateFeed');
-            return res.status(200).json({ message: 'Upvote removed' });
-        } else {
-            await pool.execute(`INSERT INTO Interactions (question_id, user_id, interaction_type) VALUES (?, ?, 'Upvote')`, [questionId, user_id]);
-            io.to(room(sessionId)).emit('updateFeed');
-            return res.status(200).json({ message: 'Upvote added' });
-        }
+        io.to(room(sessionId)).emit('updateFeed');
+        res.status(200).json({ message: hadUpvote ? 'Upvote removed' : 'Upvote added' });
     } catch (error) {
+        if (connection) await connection.rollback().catch(() => { });
         console.error('❌ Error processing upvote:', error);
         res.status(500).json({ error: 'Failed to process upvote.' });
+    } finally {
+        if (connection) connection.release();
     }
 });
 
@@ -1077,6 +1120,7 @@ app.delete('/api/classes/:classId/students/:userId', authenticateToken, async (r
         if (!(await ownsClass(classId, req.user.user_id))) return res.status(404).json({ error: 'Class not found.' });
         const [result] = await pool.execute('DELETE FROM Enrollments WHERE class_id = ? AND user_id = ?', [classId, userId]);
         if (result.affectedRows === 0) return res.status(404).json({ error: 'That student is not in this class.' });
+        await evictFromClass(classId, userId);
         res.status(200).json({ message: 'Student removed.' });
     } catch (error) {
         console.error('❌ Error removing student:', error);
@@ -1091,6 +1135,7 @@ app.delete('/api/classes/:classId/enrollment', authenticateToken, async (req, re
     try {
         const [result] = await pool.execute('DELETE FROM Enrollments WHERE class_id = ? AND user_id = ?', [classId, req.user.user_id]);
         if (result.affectedRows === 0) return res.status(404).json({ error: 'You are not in this class.' });
+        await evictFromClass(classId, req.user.user_id);
         res.status(200).json({ message: 'You left the class.' });
     } catch (error) {
         console.error('❌ Error leaving class:', error);

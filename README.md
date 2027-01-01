@@ -1,4 +1,7 @@
 # ClassQ&A
+
+[![CI](https://github.com/DestinyAbuwa/Anonymous-Question-Submission/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/DestinyAbuwa/Anonymous-Question-Submission/actions/workflows/ci.yml)
+
 An Anonymous Question Submission platform to improve classroom engagement between student and instructor
 
 Node.js (Express 5 + Socket.io) serves both the API and the static frontend in `public/`, backed by MySQL 8.
@@ -34,13 +37,47 @@ Until then the server warns at startup and falls back to the old behavior: a pas
 
 `npm run db:setup` does whichever is needed: it creates the tables in an empty database, or migrates an existing one, and never drops anything. `npm run start:hosted` runs it before starting the server, so a hosted app with that start command sets up and upgrades its own database on every deploy.
 
+## Running with Docker
+
+Requires only Docker (with Compose); no Node.js or MySQL install.
+
+```bash
+docker compose up --build   # then open http://localhost:4000
+docker compose logs -f app  # server output, including password-reset links
+docker compose down         # stop; data is kept in a volume
+docker compose down -v      # stop and DELETE all data
+```
+
+This starts the app and its own MySQL 8 database, and creates or upgrades the tables on every start. Stop `npm run dev` first, since both use port 4000. The app is reachable only from your computer, and MySQL only from the app.
+
+It works without a `.env`. If you have one, only `JWT_SECRET`, `INSTRUCTOR_SIGNUP_CODE` and `TZ` are used from it; your `DB_*` settings are ignored.
+
+The Compose file is for local use. For production, run the image on its own, which defaults to `NODE_ENV=production`, and pass it the [variables below](#environment-variables) for a hosted database:
+
+```bash
+docker build -t classqa .
+docker run -p 4000:4000 --env-file .env.production classqa   # no quotes around values in this file
+```
+
 ## Tests
 
 ```bash
 npm test
 ```
 
-This starts the real server against MySQL and checks login, the instructor invite code, access control, rate limits, CSV export, schedules, moderation, class management, polls, sockets and the full password-reset flow. It uses `DB_NAME`, or `TEST_DB_NAME` if set (recommended: a separate database initialized with `npm run db:init`). The test users and classes it creates are deleted again afterwards. Socket tests need Node 22+ and are skipped on older versions.
+Each file in `test/` starts its own copy of the real server against MySQL, so files run in parallel, or one at a time with e.g. `node --test test/auth.test.js`:
+
+| File | Covers |
+| --- | --- |
+| `smoke.test.js` | Main flows end to end: pages, schedules, moderation, class management, polls, password reset |
+| `auth.test.js` | Sign-up, instructor invite code, login and their rate limits |
+| `jwt.test.js` | Missing, expired, forged and tampered tokens |
+| `access.test.js` | Members of one class can't read or change another |
+| `upvotes.test.js` | One upvote per student, including simultaneous clicks |
+| `csv.test.js` | CSV quoting, formula protection, anonymity |
+| `sockets.test.js` | Live events reach only their own session's room, and stop when a student is removed or leaves |
+
+The suite uses `DB_NAME`, or `TEST_DB_NAME` if set (recommended: a separate database initialized with `npm run db:init`). Test accounts are named `zz_test_*`; they and everything they create are deleted afterwards, and nothing else is touched. The session scheduler is off in test servers. Shared helpers are in `test-support/`. Socket tests need Node 22+ and are skipped on older versions.
 
 ## Environment variables
 
@@ -76,7 +113,7 @@ Leave `PORT` unset (the platform provides it) and leave `CLIENT_ORIGIN` empty un
 3. **Settings → Deploy → Healthcheck Path:** `/healthz`. **Settings → Networking → Generate Domain.**
 4. Create the tables once from your machine: put the MySQL service's **public** connection values (MySQL service → Connect → Public Network) in your local `.env` and run `npm run db:init`. Then switch your `.env` back.
 
-Railway runs `npm start` automatically.
+Railway builds from the `Dockerfile` automatically, which creates or upgrades the tables on every deploy, so step 4 is optional. A start command set in the service's settings takes precedence.
 
 ## Deploy on Render
 

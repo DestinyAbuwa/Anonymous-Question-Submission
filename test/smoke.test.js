@@ -1,69 +1,24 @@
 // End-to-end smoke tests: boots the real server against MySQL and exercises the main flows.
 // Run with:  npm test
 //
-// Uses the database from .env, or TEST_DB_NAME if set (recommended: a separate database
-// created with `npm run db:init`). Every user it creates has a zz_test_<random>@example.test
-// email, and everything it creates is deleted again in after(), even when tests fail.
+// The server, test accounts and cleanup come from test-support/harness.js.
 
 const { describe, it, before, after } = require('node:test');
 const assert = require('node:assert/strict');
-const { spawn } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
-const mysql = require('mysql2/promise');
 const jwt = require('jsonwebtoken');
-const { connectionOptions } = require('../config/connection');
+const { createHarness, ROOT, INVITE_CODE, PASSWORD } = require('../test-support/harness');
 
-const ROOT = path.join(__dirname, '..');
-const PORT = 5000 + Math.floor(Math.random() * 1000);
-const BASE = `http://localhost:${PORT}`;
-const RUN = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
-const INVITE_CODE = 'smoke-test-invite-code';
-const PASSWORD = 'secret123';
-const email = (who) => `zz_test_${RUN}_${who}@example.test`;
-
-let server;
-let serverOutput = '';
-let db;
-const created = { emails: [], classIds: [] };
+const h = createHarness();
+const { api, register, email, waitFor } = h;
 const users = {}; // who -> { token, id }
-
-// ---------- helpers ----------
-async function api(pathname, { method = 'GET', token, body, raw = false } = {}) {
-    const headers = {};
-    if (token) headers.Authorization = `Bearer ${token}`;
-    if (body !== undefined) headers['Content-Type'] = 'application/json';
-    const response = await fetch(`${BASE}${pathname}`, {
-        method,
-        headers,
-        body: body === undefined ? undefined : JSON.stringify(body)
-    });
-    if (raw) return response;
-    const text = await response.text();
-    let data = null;
-    try { data = text ? JSON.parse(text) : null; } catch { data = text; }
-    return { status: response.status, data, headers: response.headers };
-}
-
-async function register(who, extra = {}) {
-    created.emails.push(email(who));
-    return api('/api/register', { method: 'POST', body: { email: email(who), password: PASSWORD, ...extra } });
-}
-
-async function waitFor(check, timeoutMs, label) {
-    const deadline = Date.now() + timeoutMs;
-    while (Date.now() < deadline) {
-        try { if (await check()) return; } catch { /* not ready yet */ }
-        await new Promise(r => setTimeout(r, 200));
-    }
-    throw new Error(`Timed out waiting for ${label}.\nServer output:\n${serverOutput}`);
-}
 
 // Minimal Socket.IO client over the raw WebSocket protocol (no extra dependency).
 // Returns every packet received within `ms`.
 function socketSession({ token, joinSessionId, ms = 1500 }) {
     return new Promise((resolve) => {
-        const ws = new WebSocket(`ws://localhost:${PORT}/socket.io/?EIO=4&transport=websocket`);
+        const ws = new WebSocket(`ws://localhost:${h.port}/socket.io/?EIO=4&transport=websocket`);
         const packets = [];
         ws.onmessage = (event) => {
             const msg = String(event.data);
@@ -78,26 +33,7 @@ function socketSession({ token, joinSessionId, ms = 1500 }) {
 
 // ---------- lifecycle ----------
 before(async () => {
-    const dbName = process.env.TEST_DB_NAME || process.env.DB_NAME;
-    db = await mysql.createConnection({ ...connectionOptions(), database: dbName });
-
-    server = spawn(process.execPath, ['server.js'], {
-        cwd: ROOT,
-        env: {
-            ...process.env,
-            PORT: String(PORT),
-            NODE_ENV: 'test',
-            DB_NAME: dbName,
-            INSTRUCTOR_SIGNUP_CODE: INVITE_CODE,
-            SMTP_HOST: '',             // Never send real email: reset links are printed instead
-            APP_URL: BASE
-        },
-        stdio: ['ignore', 'pipe', 'pipe']
-    });
-    server.stdout.on('data', (chunk) => { serverOutput += chunk; });
-    server.stderr.on('data', (chunk) => { serverOutput += chunk; });
-
-    await waitFor(async () => (await api('/healthz')).status === 200, 30000, 'GET /healthz to return 200');
+    await h.start();
 
     // Cast: instructor, enrolled student, outsider student
     const inst = await register('inst', { role: 'Instructor', full_name: 'Smoke Test', instructor_code: INVITE_CODE });
@@ -109,20 +45,7 @@ before(async () => {
     users.out = { token: out.data.token, id: out.data.user_id };
 });
 
-after(async () => {
-    try {
-        // Deleting a class removes its sessions, questions, tags, votes and enrollments
-        for (const classId of created.classIds) {
-            await api(`/api/classes/${classId}`, { method: 'DELETE', token: users.inst?.token });
-        }
-        if (created.emails.length) {
-            await db.query('DELETE FROM Users WHERE email IN (?)', [created.emails]);
-        }
-    } finally {
-        await db?.end();
-        server?.kill();
-    }
-});
+after(h.stop);
 
 // ---------- tests ----------
 describe('health', () => {
@@ -142,16 +65,16 @@ describe('health', () => {
             '/student': 'student.html'
         };
         for (const [clean, file] of Object.entries(pages)) {
-            const page = await fetch(`${BASE}${clean}?classId=1`, { redirect: 'manual' });
+            const page = await fetch(`${h.base}${clean}?classId=1`, { redirect: 'manual' });
             assert.equal(page.status, 200, clean);
             assert.match(page.headers.get('content-type'), /text\/html/);
             assert.equal(await page.text(), fs.readFileSync(path.join(ROOT, 'public', file), 'utf8'), clean);
 
-            const old = await fetch(`${BASE}/${file}?classId=1&token=a%20b`, { redirect: 'manual' });
+            const old = await fetch(`${h.base}/${file}?classId=1&token=a%20b`, { redirect: 'manual' });
             assert.equal(old.status, 301, file);
             assert.equal(old.headers.get('location'), `${clean}?classId=1&token=a%20b`);
         }
-        const home = await fetch(`${BASE}/index.html`, { redirect: 'manual' });
+        const home = await fetch(`${h.base}/index.html`, { redirect: 'manual' });
         assert.equal(home.status, 301);
         assert.equal(home.headers.get('location'), '/');
     });
@@ -176,7 +99,7 @@ describe('auth', () => {
 
     it('returns 401 for garbage and expired tokens', async () => {
         assert.equal((await api('/api/my-classes', { token: 'not.a.token' })).status, 401);
-        const expired = jwt.sign({ user_id: users.stu.id, role: 'Student' }, process.env.JWT_SECRET, { expiresIn: -10 });
+        const expired = jwt.sign({ user_id: users.stu.id, role: 'Student' }, h.jwtSecret, { expiresIn: -10 });
         assert.equal((await api('/api/my-classes', { token: expired })).status, 401);
     });
 
@@ -202,7 +125,6 @@ describe('classes, sessions and access control', () => {
         assert.equal(cls.status, 201, JSON.stringify(cls.data));
         const mine = await api('/api/my-classes', { token: users.inst.token });
         ctx.classId = mine.data.find(c => c.join_code === cls.data.join_code).class_id;
-        created.classIds.push(ctx.classId);
 
         const joined = await api('/api/join-class', { method: 'POST', token: users.stu.token, body: { join_code: cls.data.join_code } });
         assert.equal(joined.status, 200, JSON.stringify(joined.data));
@@ -331,14 +253,13 @@ describe('recurring schedules', () => {
         const cls = await api('/api/create-class', { method: 'POST', token: users.inst.token, body: { class_name: 'Smoke Schedules' } });
         const mine = await api('/api/my-classes', { token: users.inst.token });
         ctx.classId = mine.data.find(c => c.join_code === cls.data.join_code).class_id;
-        created.classIds.push(ctx.classId);
 
         // Own student so the question rate limit of the other suite doesn't interfere
         const stu = await register('sched_stu');
         ctx.student = stu.data.token;
         await api('/api/join-class', { method: 'POST', token: ctx.student, body: { join_code: cls.data.join_code } });
 
-        const [cols] = await db.query(
+        const [cols] = await h.db.query(
             "SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'Sessions' AND COLUMN_NAME IN ('schedule_id', 'started_at', 'ends_at')"
         );
         ctx.migrated = cols.length === 3;
@@ -367,7 +288,7 @@ describe('recurring schedules', () => {
     it('keeps the questions of an old-style schedule when it is deleted', async () => {
         // Before per-meeting sessions, the schedule row itself went live and held questions
         const id = await createSchedule('Old-style schedule');
-        await db.query('UPDATE Sessions SET is_active = TRUE WHERE session_id = ?', [id]);
+        await h.db.query('UPDATE Sessions SET is_active = TRUE WHERE session_id = ?', [id]);
         const post = await api('/api/questions', { method: 'POST', token: ctx.student, body: { session_id: id, content: 'Old-style question' } });
         assert.equal(post.status, 201, JSON.stringify(post.data));
 
@@ -388,7 +309,7 @@ describe('recurring schedules', () => {
         const id = await createSchedule('Per-meeting schedule');
 
         // What the scheduler inserts when a meeting starts (ends_at in the future)
-        const [meeting] = await db.query(
+        const [meeting] = await h.db.query(
             `INSERT INTO Sessions (class_id, session_name, is_active, schedule_id, started_at, ends_at)
              VALUES (?, 'Per-meeting schedule', TRUE, ?, NOW(), NOW() + INTERVAL 1 HOUR)`,
             [ctx.classId, id]
@@ -408,7 +329,7 @@ describe('recurring schedules', () => {
         assert.equal(past.question_count, 1);
         assert.equal(past.is_active, true, 'a running meeting is not cut off');
         assert.match(past.started_at, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/);
-        const [[row]] = await db.query('SELECT schedule_id FROM Sessions WHERE session_id = ?', [meetingId]);
+        const [[row]] = await h.db.query('SELECT schedule_id FROM Sessions WHERE session_id = ?', [meetingId]);
         assert.equal(row.schedule_id, null, 'detached from the deleted schedule');
 
         await api(`/api/sessions/${meetingId}/end`, { method: 'PATCH', token: users.inst.token });
@@ -425,7 +346,6 @@ describe('moderation, class management and polls', () => {
         ctx.joinCode = cls.data.join_code;
         const mine = await api('/api/my-classes', { token: users.inst.token });
         ctx.classId = mine.data.find(c => c.join_code === ctx.joinCode).class_id;
-        created.classIds.push(ctx.classId);
 
         for (const who of ['mod_a', 'mod_b']) {
             const reg = await register(who);
@@ -490,10 +410,10 @@ describe('moderation, class management and polls', () => {
         assert.equal((await api(`/api/classes/${ctx.classId}/join-link`, { token: ctx.mod_a.token })).status, 404);
         const res = await api(`/api/classes/${ctx.classId}/join-link`, { token: users.inst.token });
         assert.equal(res.status, 200);
-        assert.equal(res.data.url, `${BASE}/join/${ctx.joinCode}`);
+        assert.equal(res.data.url, `${h.base}/join/${ctx.joinCode}`);
         assert.match(res.data.qr, /^data:image\/svg\+xml;base64,/);
 
-        const redirect = await fetch(`${BASE}/join/${ctx.joinCode.toLowerCase()}`, { redirect: 'manual' });
+        const redirect = await fetch(`${h.base}/join/${ctx.joinCode.toLowerCase()}`, { redirect: 'manual' });
         assert.equal(redirect.status, 302);
         assert.equal(redirect.headers.get('location'), `/classes?join=${ctx.joinCode}`);
     });
@@ -595,7 +515,7 @@ describe('password reset', () => {
     it('emails a working link that logs out old sessions', async (t) => {
         const oldToken = (await api('/api/login', { method: 'POST', body: { email: email('stu2'), password: PASSWORD } })).data.token;
 
-        const before = serverOutput.length;
+        const before = h.output.length;
         const req = await api('/api/reset-password', { method: 'POST', body: { email: email('stu2') } });
         assert.equal(req.status, 200);
         const unknown = await api('/api/reset-password', { method: 'POST', body: { email: email('nobody') } });
@@ -604,7 +524,7 @@ describe('password reset', () => {
         // With SMTP disabled the server prints the email; pull the link from its output
         let token;
         await waitFor(() => {
-            token = serverOutput.slice(before).match(/\/reset\?token=([a-f0-9]{64})/)?.[1];
+            token = h.output.slice(before).match(/\/reset\?token=([a-f0-9]{64})/)?.[1];
             return Boolean(token);
         }, 5000, 'the reset email to be printed');
 
@@ -617,7 +537,7 @@ describe('password reset', () => {
         assert.equal((await api('/api/login', { method: 'POST', body: { email: email('stu2'), password: PASSWORD } })).status, 401);
         assert.equal((await api('/api/login', { method: 'POST', body: { email: email('stu2'), password: 'newpass123' } })).status, 200);
 
-        if (!serverOutput.includes('password_changed_at is missing')) {
+        if (!h.output.includes('password_changed_at is missing')) {
             assert.equal((await api('/api/my-classes', { token: oldToken })).status, 401, 'pre-reset token is revoked');
         } else {
             t.diagnostic('Users.password_changed_at is missing; skipped the old-session revocation check');
